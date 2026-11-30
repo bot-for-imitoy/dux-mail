@@ -347,6 +347,13 @@ back to `qml6`. `make check-duxqt`, `make build TAGS=duxqt` and the PKGBUILD's
 `_with_duxqt=1` toggle cover the linked variant; `_with_duxqt=0` builds the
 portable one.
 
+**Launch chain.** `DUXMAIL_QML` (explicit) → in-process `duxqt` (if built with
+the tag) → an external host named `dux-qt-base` or `qs` (dux-shell, or the
+quickshell package) → `qml6`. Each rung is optional and independently tested:
+the packaged build needs none of the executables above because it links the
+library, while a default `go build` uses the host if present and otherwise
+`qml6`.
+
 **Main-thread requirement.** `dqb_main` must run on the process's main thread,
 while a Go goroutine may migrate between OS threads. `main.main` calls
 `runtime.LockOSThread()` before anything else, and `runDuxQt` locks again around

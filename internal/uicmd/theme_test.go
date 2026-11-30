@@ -105,3 +105,62 @@ func TestWriteQuickshellConfigStagesQML(t *testing.T) {
 		t.Errorf("Main.qml was not staged next to the config: %v", err)
 	}
 }
+
+// TestRenderDuxHostFindsExternalHost covers the optional middle rung of the
+// launch chain: a machine with dux-shell (or quickshell's qs) gets that host,
+// with the same generated config the in-process runtime would use.
+func TestRenderDuxHostFindsExternalHost(t *testing.T) {
+	entryDir := t.TempDir()
+	entry := filepath.Join(entryDir, "Main.qml")
+	if err := os.WriteFile(entry, []byte("import QtQuick\nItem {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap := filepath.Join(t.TempDir(), "ui.json")
+	if err := os.WriteFile(snap, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both binaries present: the dux-specific name must win over plain qs.
+	binDir := t.TempDir()
+	for _, name := range []string{"dux-qt-base", "qs"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	cmd, name := renderDuxHost(entry, snap)
+	if cmd == nil {
+		t.Fatal("renderDuxHost found nothing")
+	}
+	if name != "dux-qt-base" {
+		t.Errorf("host = %q, want dux-qt-base (more specific first)", name)
+	}
+	if len(cmd.Args) != 3 || cmd.Args[1] != "-p" {
+		t.Fatalf("args = %v, want <host> -p <config>", cmd.Args)
+	}
+	data, err := os.ReadFile(cmd.Args[2])
+	if err != nil {
+		t.Fatalf("read generated config: %v", err)
+	}
+	if !strings.Contains(string(data), `snapshotPath: "`+snap+`"`) {
+		t.Errorf("config does not pass the snapshot:\n%s", data)
+	}
+
+	// Only qs present: it is used.
+	if err := os.Remove(filepath.Join(binDir, "dux-qt-base")); err != nil {
+		t.Fatal(err)
+	}
+	cmd, name = renderDuxHost(entry, snap)
+	if cmd == nil || name != "qs" {
+		t.Fatalf("host = %v %q, want qs", cmd, name)
+	}
+}
+
+// TestRenderDuxHostAbsentKeepsQMLFallback pins that no host is required.
+func TestRenderDuxHostAbsentKeepsQMLFallback(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if cmd, name := renderDuxHost("/tmp/Main.qml", "/tmp/ui.json"); cmd != nil || name != "" {
+		t.Fatalf("renderDuxHost = %v %q, want no host", cmd, name)
+	}
+}

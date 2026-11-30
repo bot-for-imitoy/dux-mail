@@ -498,6 +498,13 @@ func launch(entry, snapshot string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// A host such as dux-shell or the quickshell package exposes a `qs`-style
+	// executable. It is optional: the in-process runtime above needs no host,
+	// and the qml6 fallback needs neither.
+	if cmd, name := renderDuxHost(entry, snapshot); cmd != nil {
+		return runWindow(cmd, name, entry, snapshot, stdout, stderr)
+	}
+
 	cmd, name := renderCommand(entry, snapshot)
 	if cmd == nil {
 		fmt.Fprintln(stderr, "ui: no QML runtime found.")
@@ -506,6 +513,11 @@ func launch(entry, snapshot string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	return runWindow(cmd, name, entry, snapshot, stdout, stderr)
+}
+
+// runWindow executes an external QML host with the snapshot environment.
+func runWindow(cmd *exec.Cmd, name, entry, snapshot string, stdout, stderr io.Writer) int {
 	// Qt6 refuses XMLHttpRequest against file:// unless this is set. The QML
 	// layer reads its snapshot that way, so the permission must be granted
 	// explicitly rather than relying on the runtime's default.
@@ -522,6 +534,24 @@ func launch(entry, snapshot string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// renderDuxHost finds an external Quickshell host (dux-shell's binary or the
+// quickshell package's qs). The generated config is the same one the
+// in-process runtime uses, so both hosts behave identically.
+func renderDuxHost(entry, snapshot string) (*exec.Cmd, string) {
+	for _, name := range []string{"dux-qt-base", "qs"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		wrapper, werr := writeQuickshellConfig(entry, snapshot)
+		if werr != nil {
+			continue
+		}
+		return exec.Command(path, "-p", wrapper), name
+	}
+	return nil, ""
 }
 
 // renderCommand picks the fallback QML runtime (qml6 and friends).
