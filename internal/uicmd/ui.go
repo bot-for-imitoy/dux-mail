@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"duxmail/internal/cli"
@@ -52,12 +53,14 @@ type SnapMessage struct {
 // It is deliberately flat and pre-formatted: QML has no IMAP client, and the
 // Go side remains the only code that talks to the server.
 type Snapshot struct {
-	Account         string        `json:"account"`
-	Mailbox         string        `json:"mailbox"`
-	Total           uint32        `json:"total"`
-	Source          string        `json:"source"`
-	DaemonRunning   bool          `json:"daemon_running"`
-	Credential      Credential    `json:"credential"`
+	Account       string     `json:"account"`
+	Mailbox       string     `json:"mailbox"`
+	Total         uint32     `json:"total"`
+	Source        string     `json:"source"`
+	DaemonRunning bool       `json:"daemon_running"`
+	Credential    Credential `json:"credential"`
+	// SendAllowlist is the permitted recipient list, shown by the composer.
+	SendAllowlist   string        `json:"send_allowlist"`
 	Messages        []SnapMessage `json:"messages"`
 	Error           string        `json:"error,omitempty"`
 	GeneratedAt     string        `json:"generated_at"`
@@ -154,6 +157,7 @@ func BuildSnapshot(demo bool, limit int, realOnly bool) *Snapshot {
 		Mailbox:         "INBOX",
 		GeneratedAt:     time.Now().Format(time.RFC3339),
 		PreviewMaxChars: previewChars,
+		SendAllowlist:   strings.Join(config.SendAllowlistFromEnv().Allowed, ", "),
 	}
 	if limit <= 0 {
 		limit = 50

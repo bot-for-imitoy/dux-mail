@@ -37,6 +37,10 @@ QtObject {
     property bool credentialSecure: true
     property string credentialWarning: ""
 
+    // Send allowlist, shown by the composer so the user sees the restriction
+    // before typing a recipient.
+    property string sendAllowlist: ""
+
     // Messages: [{ uid, subject, from, date, seen, hasAttachments, size, preview }]
     property var messages: []
 
@@ -117,6 +121,8 @@ QtObject {
         source = doc.source || ""
         daemonRunning = doc.daemon_running === true
 
+        sendAllowlist = doc.send_allowlist || ""
+
         var cred = doc.credential || {}
         credentialBackend = cred.kind || ""
         credentialSecure = cred.secure !== false
@@ -185,6 +191,7 @@ QtObject {
             total: 4,
             source: "demo",
             daemon_running: false,
+            send_allowlist: "bot@example.test",
             credential: { kind: "file", secure: false,
                           warning: "credentials are stored in a local file, NOT in the keyring" },
             messages: [

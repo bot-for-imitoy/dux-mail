@@ -4,8 +4,8 @@ A mail client for the Dux Shell (DMS) desktop, in the style of dux-files and
 dux-calendar. One binary, `dmail`, with a headless CLI, a daemon, and a QML
 interface.
 
-**Status: phase 3 — CLI, daemon, IPC, credential store, QML interface.**
-Sending and attachments arrive in phase 4; see `docs/ARCH.md` for the layering
+**Status: phase 4 — CLI, daemon, IPC, credential store, QML interface, sending.**
+Drafts and folder management arrive later; see `docs/ARCH.md` for the layering
 and `docs/IPC.md` for the socket protocol.
 
 ## Build
@@ -66,7 +66,7 @@ $ ./bin/dmail ui --demo          # built-in fixture, no account needed
 $ ./bin/dmail ui --print         # write the snapshot and exit
 ```
 
-Three pages: **Inbox**, **Message**, **Accounts**. The window is plain
+Four pages: **Inbox**, **Message**, **Compose**, **Accounts**. The window is plain
 `QtQuick` + `QtQuick.Layouts` over a thin `DuxTheme` singleton, so dux-qt-base
 can restyle it without touching any page. With no daemon, no account, or no
 snapshot, every page still renders an explicit explanation instead of a blank
@@ -96,6 +96,41 @@ says so; use `--direct` to skip the daemon deliberately. The socket lives at
 `$XDG_RUNTIME_DIR/dux-mail/sock`, mode `0600`. The wire protocol — versioned
 requests and responses, structured error codes, per-method examples — is in
 [`docs/IPC.md`](docs/IPC.md).
+
+## Sending
+
+Sending is guarded by an allowlist and requires explicit confirmation.
+
+```console
+$ ./bin/dmail cli send --to you@example.com --subject "hello" --body "hi" --dry-run --yes
+About to send:
+  from:        you@example.com
+  to:          you@example.com
+  subject:     hello
+  attachments: 0
+  size:        2 B
+  allowlist (built-in default): you@example.com
+
+--- dry run: message that would be sent ---
+Date: ...
+Subject: hello
+...
+--- end of message (nothing was sent) ---
+```
+
+* **Allowlist.** Only `bot@imitoy.top` by default. Any other recipient is
+  refused with an error naming the address. Override with
+  `DUXMAIL_SEND_ALLOWLIST=a@x,b@y`; set it empty to disable sending entirely.
+* **`--yes`.** Without it, `send` prints the summary and refuses. Nothing is
+  transmitted.
+* **`--dry-run`.** Prints the exact bytes that would be sent, without opening
+  an SMTP connection. Works without `--yes`.
+* **Attachments.** `--attach file1.pdf --attach file2.png` (repeatable, comma
+  separated). Bodies may also come from `--body-file`, or `-` for stdin.
+
+The same three rules are enforced over IPC
+([`docs/IPC.md`](docs/IPC.md#send)); the daemon returns `not_confirmed` or
+`send_forbidden` rather than trusting a client.
 
 ## Accounts and credentials
 
@@ -189,6 +224,8 @@ dmail status        [--json]    daemon state, credential backend, accounts
 dmail accounts      [list] [--json]
 dmail cli unseen    [--mailbox NAME] [--json]    unread count (STATUS, cheap)
 dmail cli flag      <uid> --seen|--unread        explicit \Seen change
+dmail cli send      --to ADDR --subject S --body TEXT [--attach F]
+                    [--dry-run] [--yes]          send (allowlisted only)
 dmail accounts      set-password <email> --stdin
 dmail daemon        [--background] [--socket PATH] [--config PATH]
 dmail daemon status | stop

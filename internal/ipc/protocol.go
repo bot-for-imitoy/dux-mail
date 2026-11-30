@@ -30,11 +30,14 @@ const (
 	MethodMailboxes = "mailboxes"
 	// MethodShutdown asks the daemon to exit gracefully.
 	MethodShutdown = "shutdown"
+	// MethodSend sends a message through SMTP.
+	MethodSend = "send"
 )
 
 // MethodNames lists every supported method, in documentation order.
 var MethodNames = []string{
-	MethodPing, MethodStatus, MethodList, MethodMessage, MethodMailboxes, MethodShutdown,
+	MethodPing, MethodStatus, MethodList, MethodMessage, MethodMailboxes,
+	MethodSend, MethodShutdown,
 }
 
 // Error codes returned in Error.Code.
@@ -57,6 +60,11 @@ const (
 	CodeUpstream = "upstream_error"
 	// CodeNotFound means the requested object (mailbox, UID) does not exist.
 	CodeNotFound = "not_found"
+	// CodeNotConfirmed means the caller did not set "confirmed": the daemon
+	// will not send mail without an explicit acknowledgement.
+	CodeNotConfirmed = "not_confirmed"
+	// CodeSendForbidden means the recipient is outside the send allowlist.
+	CodeSendForbidden = "send_forbidden"
 	// CodeInternal means an unexpected daemon failure.
 	CodeInternal = "internal_error"
 )
@@ -123,6 +131,39 @@ type MessageParams struct {
 // MailboxesParams selects a mailbox listing.
 type MailboxesParams struct {
 	Account string `json:"account,omitempty"`
+}
+
+// SendParams is the payload of a send request.
+//
+// DryRun and Confirmed are separate on purpose: a client can preview without
+// confirming, but it can never confirm implicitly by omitting a field.
+type SendParams struct {
+	Account     string   `json:"account,omitempty"`
+	To          []string `json:"to"`
+	CC          []string `json:"cc,omitempty"`
+	Subject     string   `json:"subject,omitempty"`
+	Body        string   `json:"body,omitempty"`
+	Attachments []string `json:"attachments,omitempty"`
+	// DryRun renders the message and returns it without sending.
+	DryRun bool `json:"dry_run"`
+	// Confirmed must be true for a real send. Absent or false yields
+	// not_confirmed.
+	Confirmed bool `json:"confirmed"`
+}
+
+// SendData is the payload of a successful send call.
+type SendData struct {
+	// DryRun mirrors the request so a client cannot mistake a preview for a
+	// delivered message.
+	DryRun         bool     `json:"dry_run"`
+	Sent           bool     `json:"sent"`
+	To             []string `json:"to"`
+	CC             []string `json:"cc,omitempty"`
+	Subject        string   `json:"subject,omitempty"`
+	Attachments    int      `json:"attachments"`
+	TotalBytes     int64    `json:"total_bytes"`
+	Allowlist      string   `json:"allowlist"`
+	MessagePreview string   `json:"message_preview,omitempty"`
 }
 
 // StatusData is the payload of a successful status call.

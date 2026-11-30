@@ -201,6 +201,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return RunUnseen(args[1:], stdout, stderr)
 	case "flag":
 		return RunFlag(args[1:], stdout, stderr)
+	case "send":
+		return RunSend(args[1:], stdout, stderr)
 	case "accounts":
 		return RunAccounts(args[1:], stdout, stderr)
 	case "message", "show":
@@ -227,6 +229,8 @@ Usage:
   dmail cli selftest  [--json]   end-to-end check against the fake server
   dmail cli unseen    [--mailbox NAME] [--json]   unread count (no side effects)
   dmail cli flag      <uid> --seen|--unread       explicit \Seen change
+  dmail cli send      --to ADDR --subject S --body TEXT [--attach F]
+                      [--dry-run] [--yes]   send mail (allowlisted only)
   dmail cli accounts  [list] [--json]
   dmail cli accounts  set-password <email> --stdin
   dmail cli help
@@ -237,6 +241,12 @@ Top-level equivalents (same behaviour, shorter):
 
   "dmail cli status" and "dmail cli accounts" remain accepted aliases: they
   forward to the top-level commands, so existing scripts keep working.
+
+Sending safety:
+  Recipients must be on the allowlist (default: bot@imitoy.top only; override
+  with DUXMAIL_SEND_ALLOWLIST=a@x,b@y, or set it empty to disable sending).
+  --dry-run prints the exact message without sending it.
+  A real send requires --yes; without it dmail refuses after showing a summary.
 
 Mail source:
   --demo    built-in fake IMAP server (no network, no credentials)

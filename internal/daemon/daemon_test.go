@@ -390,3 +390,119 @@ func TestStartupLogAnnouncesDowngrade(t *testing.T) {
 		}
 	}
 }
+
+// TestSendRequiresConfirmation is the daemon-side half of safety rule 3.
+func TestSendRequiresConfirmation(t *testing.T) {
+	f := newFixture(t, nil)
+	// The fixture's account must be on the allowlist, otherwise the request is
+	// rejected for the wrong reason (and that is covered separately).
+	t.Setenv("DUXMAIL_SEND_ALLOWLIST", f.Mail.User)
+
+	_, err := f.Client.Call(ipc.MethodSend, ipc.SendParams{
+		To:      []string{f.Mail.User},
+		Subject: "no confirmation",
+		Body:    "should not send",
+	}, nil)
+	var remote *ipc.RemoteError
+	if !errors.As(err, &remote) {
+		t.Fatalf("expected a structured error, got %v", err)
+	}
+	if remote.Code != ipc.CodeNotConfirmed {
+		t.Errorf("code = %q, want %q", remote.Code, ipc.CodeNotConfirmed)
+	}
+}
+
+// TestSendRejectsOutsideAllowlist is safety rule 1, over IPC.
+func TestSendRejectsOutsideAllowlist(t *testing.T) {
+	f := newFixture(t, nil)
+	t.Setenv("DUXMAIL_SEND_ALLOWLIST", f.Mail.User)
+
+	_, err := f.Client.Call(ipc.MethodSend, ipc.SendParams{
+		To:        []string{"stranger@example.com"},
+		Subject:   "nope",
+		Body:      "nope",
+		Confirmed: true,
+	}, nil)
+	var remote *ipc.RemoteError
+	if !errors.As(err, &remote) {
+		t.Fatalf("expected a structured error, got %v", err)
+	}
+	if remote.Code != ipc.CodeSendForbidden {
+		t.Errorf("code = %q, want %q", remote.Code, ipc.CodeSendForbidden)
+	}
+	if !strings.Contains(remote.Message, "stranger@example.com") {
+		t.Errorf("error should name the address: %q", remote.Message)
+	}
+}
+
+// TestSendDryRunReturnsRenderedMessage checks that dry_run previews without
+// delivering, and that the preview really is the message.
+func TestSendDryRunReturnsRenderedMessage(t *testing.T) {
+	f := newFixture(t, nil)
+	t.Setenv("DUXMAIL_SEND_ALLOWLIST", f.Mail.User)
+
+	var out ipc.SendData
+	if _, err := f.Client.Call(ipc.MethodSend, ipc.SendParams{
+		To:      []string{f.Mail.User},
+		Subject: "[dmail test] ipc dry run",
+		Body:    "正文内容",
+		DryRun:  true,
+	}, &out); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if !out.DryRun {
+		t.Error("response should be marked as a dry run")
+	}
+	if out.Sent {
+		t.Error("a dry run must not report the message as sent")
+	}
+	if out.MessagePreview == "" {
+		t.Fatal("dry run should return the rendered message")
+	}
+	if !strings.Contains(out.MessagePreview, "Subject:") {
+		t.Errorf("preview has no headers:\n%s", out.MessagePreview)
+	}
+	if out.Subject != "[dmail test] ipc dry run" {
+		t.Errorf("subject = %q", out.Subject)
+	}
+	if out.TotalBytes <= 0 {
+		t.Errorf("total bytes = %d", out.TotalBytes)
+	}
+	if !strings.Contains(out.Allowlist, f.Mail.User) {
+		t.Errorf("allowlist = %q", out.Allowlist)
+	}
+}
+
+// TestSendDryRunNeedsNoConfirmation documents the one deliberate asymmetry:
+// previewing is allowed without confirmed=true, so a client can inspect the
+// message before committing to it.
+func TestSendDryRunNeedsNoConfirmation(t *testing.T) {
+	f := newFixture(t, nil)
+	t.Setenv("DUXMAIL_SEND_ALLOWLIST", f.Mail.User)
+
+	var out ipc.SendData
+	if _, err := f.Client.Call(ipc.MethodSend, ipc.SendParams{
+		To:      []string{f.Mail.User},
+		Subject: "preview only",
+		Body:    "body",
+		DryRun:  true,
+	}, &out); err != nil {
+		t.Fatalf("dry run without confirmation should be allowed: %v", err)
+	}
+	if out.Sent {
+		t.Error("dry run must never send")
+	}
+}
+
+// TestSendEmptyRecipientsIsBadRequest covers the parameter validation.
+func TestSendEmptyRecipientsIsBadRequest(t *testing.T) {
+	f := newFixture(t, nil)
+	_, err := f.Client.Call(ipc.MethodSend, ipc.SendParams{DryRun: true}, nil)
+	var remote *ipc.RemoteError
+	if !errors.As(err, &remote) {
+		t.Fatalf("expected a structured error, got %v", err)
+	}
+	if remote.Code != ipc.CodeBadRequest {
+		t.Errorf("code = %q, want %q", remote.Code, ipc.CodeBadRequest)
+	}
+}

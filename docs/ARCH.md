@@ -245,6 +245,78 @@ A demo render is checked in at `docs/screenshots/inbox-demo.png` (900x600). It
 is a development aid, not a golden image: the pixel assertions in
 `qml/tests/tst_pages.qml` are what actually guard the layout.
 
+## Sending mail
+
+Sending is the one irreversible operation in dmail, so it is wrapped in three
+independent guards. They are enforced in `internal/config.Sender` and again in
+the daemon handler — the CLI and the UI are hints, not the security boundary.
+
+### 1. The allowlist
+
+`config.SendPolicy` defaults to **only the account owner** (`bot@imitoy.top`).
+Any other recipient is refused with an error naming the address and the
+override variable. `DUXMAIL_SEND_ALLOWLIST=a@x,b@y` replaces the default
+entirely; setting it *empty* disables sending.
+
+The allowlist is checked **before the account is resolved** and long before a
+connection is opened, so a mistyped recipient is reported even on a machine
+whose configuration is broken, and no code path — CLI, IPC, or UI — can skip
+the check. The default is deliberately asymmetric: sending to yourself is
+useful for end-to-end tests and harmless otherwise, whereas an accidental send
+to a real third party cannot be undone.
+
+### 2. `--yes`
+
+`dmail cli send` prints a summary (from, to, cc, subject, attachment count,
+total size, the active allowlist) and then refuses unless `--yes` is present.
+Over IPC the equivalent is `"confirmed": true`; without it the daemon returns
+`not_confirmed`. Confirmation is never implied by any other flag.
+
+### 3. `--dry-run`
+
+`--dry-run` renders the exact bytes that would go on the wire and prints them,
+without opening an SMTP connection. The rendered output is produced by the same
+`Msg.WriteTo` path the real send uses, so the preview is byte-identical to the
+delivery. Over IPC, `"dry_run": true` returns the message in
+`message_preview` and sets `sent: false`.
+
+A dry run may be performed *without* confirmation — previewing is the point —
+but it can never deliver: `dry_run` and `confirmed` are separate fields and
+neither implies the other.
+
+### Encoding
+
+`wneessen/go-mail` handles the wire format: RFC 2047 encoded-words for
+non-ASCII subjects and display names, quoted-printable for UTF-8 bodies (so
+lines stay inside the 998-octet SMTP limit), and base64 with RFC 2045 wrapping
+for attachments. The tests assert all three with an *independent* parser
+(`go-message`, and Python's `email` for the live check), so a self-consistent
+encoding bug cannot hide behind a matching decoder.
+
+### Credential hygiene
+
+SMTP errors are passed through `maskSMTPError`, which removes the password and
+truncates anything from an `AUTH` keyword onwards — servers sometimes echo the
+rejected command, and an AUTH line contains base64 of the password. Nothing
+that could help an attacker reaches a log.
+
+### Verified against the real server
+
+1. **Dry run + independent parse.** The rendered message was decoded with
+   Python's `email` module: subject retained its CJK text, `To` was correct, the
+   body kept its Chinese characters, and the attachment round-tripped with the
+   right filename, MIME type and byte count.
+2. **One real delivery.** A single plain-text message with subject prefix
+   `[dmail test]` was sent to the owner address. It was then read back over
+   IMAP: the message arrived (new UID, matching subject), and the body decoded
+   correctly.
+3. **Refusals.** An off-list recipient exits non-zero with the address named; a
+   send without `--yes` exits non-zero with the confirmation hint; an empty
+   allowlist disables sending.
+
+Only one message was sent. The allowlist makes a second send a deliberate act,
+not an accident.
+
 ## Verified against a real account
 
 The read-only IMAP path has been exercised against a live Alibaba enterprise

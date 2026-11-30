@@ -31,6 +31,8 @@ func (d *Daemon) Handle(req *ipc.Request) (any, *ipc.Error) {
 		return d.handleMessage(req)
 	case ipc.MethodMailboxes:
 		return d.handleMailboxes(req)
+	case ipc.MethodSend:
+		return d.handleSend(req)
 	case ipc.MethodShutdown:
 		// Acknowledge before stopping so the caller sees a clean response.
 		d.RequestShutdown()
@@ -229,4 +231,88 @@ func toLower(s string) string {
 		}
 	}
 	return string(b)
+}
+
+// handleSend implements the IPC `send` method.
+//
+// The two safety flags are independent and both required for delivery: DryRun
+// previews, Confirmed acknowledges. A request that sets neither, or only
+// dry_run, can never deliver mail.
+func (d *Daemon) handleSend(req *ipc.Request) (any, *ipc.Error) {
+	var p ipc.SendParams
+	if e := decodeParams(req, &p); e != nil {
+		return nil, e
+	}
+	if len(p.To) == 0 {
+		return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: "send requires at least one recipient"}
+	}
+
+	policy := config.SendAllowlistFromEnv()
+	all := append(append([]string{}, p.To...), p.CC...)
+	if aerr := policy.CheckRecipients(all); aerr != nil {
+		return nil, &ipc.Error{
+			Code:    ipc.CodeSendForbidden,
+			Message: aerr.Error(),
+			Hint:    policy.Describe(),
+		}
+	}
+
+	// Confirmation gate: a real send needs confirmed=true, and dry_run does
+	// not imply it.
+	if !p.Confirmed && !p.DryRun {
+		return nil, &ipc.Error{
+			Code:    ipc.CodeNotConfirmed,
+			Message: "the message was not confirmed; set \"confirmed\": true to send it",
+			Hint:    "preview first with \"dry_run\": true",
+		}
+	}
+
+	acc, err := d.resolver.Resolve(p.Account)
+	if err != nil {
+		return nil, &ipc.Error{Code: ipc.CodeNoAccount, Message: err.Error()}
+	}
+
+	out := &mail.Outgoing{
+		From:     acc.Email,
+		FromName: acc.Name,
+		To:       p.To,
+		CC:       p.CC,
+		Subject:  p.Subject,
+		Body:     p.Body,
+	}
+	for _, path := range p.Attachments {
+		out.Attachments = append(out.Attachments, mail.OutgoingAttachment{Path: path})
+	}
+
+	sender := mail.NewSender(acc)
+	summary, serr := sender.Summarise(out)
+	if serr != nil {
+		return nil, &ipc.Error{Code: ipc.CodeBadRequest, Message: serr.Error()}
+	}
+
+	raw, sendErr := sender.Send(out, mail.SendOptions{DryRun: p.DryRun})
+	if sendErr != nil {
+		code := ipc.CodeUpstream
+		msg := sendErr.Error()
+		if containsFold(toLower(msg), "recipient not allowed") ||
+			containsFold(toLower(msg), "allowlist") {
+			code = ipc.CodeSendForbidden
+		}
+		return nil, &ipc.Error{Code: code, Message: msg}
+	}
+
+	data := &ipc.SendData{
+		DryRun:      p.DryRun,
+		Sent:        !p.DryRun,
+		To:          out.To,
+		CC:          out.CC,
+		Subject:     out.Subject,
+		Attachments: len(out.Attachments),
+		TotalBytes:  summary.TotalBytes,
+		Allowlist:   policy.Describe(),
+	}
+	if p.DryRun {
+		data.MessagePreview = string(raw)
+	}
+	return data, nil
 }

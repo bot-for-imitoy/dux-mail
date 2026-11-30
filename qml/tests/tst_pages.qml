@@ -189,6 +189,54 @@ TestCase {
         page.destroy()
     }
 
+    // --- composer ---------------------------------------------------------
+    function test_composerShowsAllowlistAndConfirmation() {
+        store.loadDemo()
+        var page = makePage("../pages/ComposerPage.qml")
+
+        var allow = findChild(page, "allowlistNotice")
+        verify(allow !== null, "composer must show the allowlist")
+        verify(allow.text.indexOf(store.sendAllowlist) >= 0,
+               "allowlist notice should name the permitted address: " + allow.text)
+
+        var confirm = findChild(page, "confirmNotice")
+        verify(confirm !== null, "composer must state that sending needs confirmation")
+        verify(confirm.text.toLowerCase().indexOf("confirm") >= 0)
+        page.destroy()
+    }
+
+    function test_composerRejectsNonAllowlistedRecipient() {
+        store.loadDemo()
+        var page = makePage("../pages/ComposerPage.qml")
+
+        page.to = "stranger@example.com"
+        wait(30)
+        var warning = findChild(page, "nonAllowlistedWarning")
+        verify(warning !== null, "composer needs a non-allowlist warning")
+        verify(warning.visible, "an off-list recipient must raise the warning")
+        verify(!page.canSend, "sending must be blocked for an off-list recipient")
+
+        // An allowed recipient clears it, but confirmation is still required.
+        page.to = store.sendAllowlist
+        page.subject = "hello"
+        wait(30)
+        verify(!warning.visible)
+        verify(!page.canSend, "confirmation is still required")
+        page.confirmed = true
+        wait(30)
+        verify(page.canSend, "allowed + subject + confirmed should enable sending")
+        page.destroy()
+    }
+
+    function test_composerRendersNonBlankPixels() {
+        store.loadDemo()
+        var page = makePage("../pages/ComposerPage.qml")
+        var survey = colourSurvey(page)
+        console.log("composer survey: samples=" + survey.total + " distinct=" + survey.distinct)
+        verify(survey.distinct >= 5, "composer should paint a full form")
+        page.destroy()
+    }
+
     // --- accounts ---------------------------------------------------------
     function test_accountsPageShowsCredentialWarning() {
         store.loadDemo()

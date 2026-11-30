@@ -79,7 +79,8 @@ Window {
                     model: [
                         { label: "Inbox", page: 0 },
                         { label: "Message", page: 1 },
-                        { label: "Accounts", page: 2 }
+                        { label: "Compose", page: 2 },
+                        { label: "Accounts", page: 3 }
                     ]
                     delegate: Rectangle {
                         required property var modelData
@@ -137,6 +138,9 @@ Window {
                 }
             }
             MessagePage {
+                store: store
+            }
+            ComposerPage {
                 store: store
             }
             AccountsPage {

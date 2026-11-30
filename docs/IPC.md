@@ -80,6 +80,8 @@ connection; only a transport failure does.
 | `auth_failed` | The provider refused the credentials. | IMAP disabled, wrong client password. |
 | `upstream_error` | The mail server or local cache failed. | Network error, refused connection. |
 | `not_found` | The mailbox or UID does not exist. | Stale UID after a delete. |
+| `not_confirmed` | `confirmed` was not true for a real send. | Client skipped acknowledgement. |
+| `send_forbidden` | Recipient outside the send allowlist. | Default allows only the owner. |
 | `internal_error` | Unexpected daemon failure. | A bug; the daemon stays up. |
 
 `auth_failed` carries a `hint` pointing at the provider's client-access
@@ -245,6 +247,87 @@ Response:
 {"v": 1, "id": "5", "ok": true, "data": {"mailboxes": ["Drafts", "INBOX", "Sent", "Trash"]}}
 ```
 
+### `send`
+
+Send a message through SMTP.
+
+Two independent safety flags govern this method, and neither implies the other:
+
+| Request | Behaviour |
+|---|---|
+| `dry_run: false`, `confirmed: false` | rejected with `not_confirmed` |
+| `dry_run: true`, `confirmed: false` | preview returned, nothing sent |
+| `dry_run: true`, `confirmed: true` | preview returned, nothing sent |
+| `dry_run: false`, `confirmed: true` | **actually sent** |
+
+Recipients must also be on the send allowlist (default: the account owner
+only, via `DUXMAIL_SEND_ALLOWLIST`). An off-list recipient is rejected with
+`send_forbidden` before any connection is opened.
+
+Preview request:
+
+```json
+{"v": 1, "id": "s1", "method": "send",
+ "params": {"to": ["bot@imitoy.top"], "subject": "[dmail test] hello",
+            "body": "正文", "dry_run": true}}
+```
+
+Preview response — note `sent: false` and the full rendered message:
+
+```json
+{"v": 1, "id": "s1", "ok": true,
+ "data": {"dry_run": true, "sent": false, "to": ["bot@imitoy.top"],
+          "subject": "[dmail test] hello", "attachments": 0, "total_bytes": 12,
+          "allowlist": "allowlist (built-in default): bot@imitoy.top",
+          "message_preview": "Date: ...\r\nSubject: =?UTF-8?q?...?=\r\n..."}}
+```
+
+Real send request:
+
+```json
+{"v": 1, "id": "s2", "method": "send",
+ "params": {"to": ["bot@imitoy.top"], "subject": "hello", "body": "hi",
+            "dry_run": false, "confirmed": true}}
+```
+
+Delivered response:
+
+```json
+{"v": 1, "id": "s2", "ok": true,
+ "data": {"dry_run": false, "sent": true, "to": ["bot@imitoy.top"],
+          "subject": "hello", "attachments": 0, "total_bytes": 2,
+          "allowlist": "allowlist (built-in default): bot@imitoy.top"}}
+```
+
+Unconfirmed send:
+
+```json
+{"v": 1, "id": "s3", "ok": false,
+ "error": {"code": "not_confirmed",
+           "message": "the message was not confirmed; set \"confirmed\": true to send it",
+           "hint": "preview first with \"dry_run\": true"}}
+```
+
+Forbidden recipient:
+
+```json
+{"v": 1, "id": "s4", "ok": false,
+ "error": {"code": "send_forbidden",
+           "message": "recipient not allowed: stranger@example.com — this build only sends to bot@imitoy.top (override with DUXMAIL_SEND_ALLOWLIST)",
+           "hint": "allowlist (built-in default): bot@imitoy.top"}}
+```
+
+Attachments are given as absolute paths on the daemon host:
+
+```json
+{"v": 1, "method": "send",
+ "params": {"to": ["bot@imitoy.top"], "subject": "with file", "body": "see attached",
+            "attachments": ["/tmp/report.pdf"], "confirmed": true, "dry_run": true}}
+```
+
+A dry run may be performed without confirmation — that is the point of a
+preview — but it can never deliver.
+
 ### `shutdown`
 
 Ask the daemon to exit gracefully. The response is sent before shutdown
@@ -269,7 +352,7 @@ Unknown method — note the connection stays usable:
 ```json
 {"v": 1, "id": "7", "ok": false,
  "error": {"code": "unknown_method", "message": "unknown method \"frobnicate\"",
-           "hint": "supported methods: ping, status, list, message, mailboxes, shutdown"}}
+           "hint": "supported methods: ping, status, list, message, mailboxes, send, shutdown"}}
 ```
 
 Version mismatch:
