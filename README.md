@@ -222,7 +222,12 @@ Check the webmail UI before retrying — repeated failures can lock the account.
 dmail cli inbox     [--limit N] [--mailbox NAME] [--unseen] [--json]
                     [--demo | --real | --direct]
 dmail cli message   <uid> [--mailbox NAME] [--json] [--demo|--real|--direct]
-dmail cli mailboxes [--json] [--demo|--real|--direct]
+dmail cli mailboxes [--json] [--demo|--real|--direct]   bare names
+dmail cli folders   [--json] [--refresh] [--demo|--real|--direct]
+                    names + roles + counts (RFC 6154, name fallback)
+dmail cli folder-create NAME [--dry-run]
+dmail cli folder-rename FROM TO [--dry-run]
+dmail cli folder-delete NAME [--dry-run] [--yes]
 dmail status        [--json]    daemon state, credential backend, accounts
 dmail accounts      [list] [--json]
 dmail cli unseen    [--mailbox NAME] [--json]    unread count (STATUS, cheap)
@@ -239,6 +244,12 @@ dmail version
 Mail source resolution: `--demo` → `--direct` → running daemon → direct
 connection → fake server. `--real` makes every failure fatal and prints the
 full provider hint.
+
+Folder changes (`folder-create`, `folder-rename`, `folder-delete`) need the
+daemon: it owns the per-account folder cache and the post-rename UIDVALIDITY
+check. `INBOX` is never renamed or deleted (RFC 7044). Deleting a folder that
+still holds mail needs `--yes`; `--dry-run` prints the exact IMAP commands and
+how many messages would be lost.
 
 Exit codes: `0` ok, `1` runtime error, `2` usage error, `3` credentials
 unavailable.

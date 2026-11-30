@@ -38,7 +38,11 @@ type Daemon struct {
 	mu       sync.Mutex
 	sessions map[string]*mail.Client // keyed by account e-mail
 	lastErr  map[string]string
-	closed   bool
+	// folderBusy records the in-flight folder mutation per account. IMAP is
+	// stateful per connection, so two concurrent RENAMEs on one session would
+	// interleave their responses; the daemon serialises them instead.
+	folderBusy map[string]string
+	closed     bool
 
 	stopPoll   chan struct{}
 	shutdownCh chan struct{}
@@ -72,6 +76,7 @@ func New(opts Options) (*Daemon, error) {
 		started:    time.Now(),
 		sessions:   map[string]*mail.Client{},
 		lastErr:    map[string]string{},
+		folderBusy: map[string]string{},
 		stopPoll:   make(chan struct{}),
 		shutdownCh: make(chan struct{}),
 	}, nil

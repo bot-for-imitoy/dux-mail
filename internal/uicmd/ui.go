@@ -62,9 +62,23 @@ type Snapshot struct {
 	// SendAllowlist is the permitted recipient list, shown by the composer.
 	SendAllowlist   string        `json:"send_allowlist"`
 	Messages        []SnapMessage `json:"messages"`
+	Folders         []SnapFolder  `json:"folders,omitempty"`
+	FoldersCached   bool          `json:"folders_cached,omitempty"`
+	FoldersWarning  string        `json:"folders_warning,omitempty"`
 	Error           string        `json:"error,omitempty"`
 	GeneratedAt     string        `json:"generated_at"`
 	PreviewMaxChars int           `json:"preview_max_chars"`
+}
+
+// SnapFolder is one mailbox in the folder list, with the role resolved by the
+// daemon (RFC 6154 or the localised-name fallback).
+type SnapFolder struct {
+	Name        string `json:"name"`
+	SpecialUse  string `json:"special_use,omitempty"`
+	Messages    uint32 `json:"messages"`
+	Unseen      uint32 `json:"unseen"`
+	UIDValidity uint32 `json:"uid_validity,omitempty"`
+	Source      string `json:"special_use_source,omitempty"`
 }
 
 // Credential mirrors the status payload's credential view.
@@ -168,6 +182,7 @@ func BuildSnapshot(demo bool, limit int, realOnly bool) *Snapshot {
 		snap.Source = "demo"
 		snap.Total = 4
 		snap.Messages = demoMessages()
+		snap.Folders = demoFolders()
 		// Report the real backend even in demo mode: the credential warning is
 		// about this machine, not about where the mail came from.
 		fillLocalCredential(snap)
@@ -194,6 +209,7 @@ func BuildSnapshot(demo bool, limit int, realOnly bool) *Snapshot {
 			snap.Total = list.Total
 			snap.Source = "daemon"
 			snap.Messages = fromSummaries(list.Messages)
+			fillFolders(snap, sess)
 			return snap
 		}
 		snap.Error = lerr.Error()
@@ -223,8 +239,42 @@ func BuildSnapshot(demo bool, limit int, realOnly bool) *Snapshot {
 	snap.Total = list.Total
 	snap.Source = "env"
 	snap.Messages = fromSummaries(list.Messages)
+	fillFolders(snap, direct)
 	fillLocalCredential(snap)
 	return snap
+}
+
+// fillFolders adds the folder list to a snapshot. A failure is reported in the
+// snapshot instead of failing the whole render: the mail list is still useful.
+func fillFolders(snap *Snapshot, sess *cli.Session) {
+	list, err := sess.Folders(false)
+	if err != nil {
+		snap.FoldersWarning = err.Error()
+		return
+	}
+	snap.FoldersCached = list.Cached
+	snap.FoldersWarning = list.Warning
+	for _, f := range list.Folders {
+		snap.Folders = append(snap.Folders, SnapFolder{
+			Name:        f.Name,
+			SpecialUse:  f.SpecialUse,
+			Messages:    f.Messages,
+			Unseen:      f.Unseen,
+			UIDValidity: f.UIDValidity,
+			Source:      f.SpecialUseSource,
+		})
+	}
+}
+
+// demoFolders mirrors what the fake server holds, so the demo UI exercises the
+// same code paths as a real account.
+func demoFolders() []SnapFolder {
+	return []SnapFolder{
+		{Name: "INBOX", Messages: 4, Unseen: 3, UIDValidity: 1728000001},
+		{Name: "Drafts", SpecialUse: "drafts", Messages: 0, UIDValidity: 1728000002, Source: "name"},
+		{Name: "Sent", SpecialUse: "sent", Messages: 2, UIDValidity: 1728000003, Source: "name"},
+		{Name: "Trash", SpecialUse: "trash", Messages: 1, UIDValidity: 1728000004, Source: "name"},
+	}
 }
 
 func firstAccount(sess *cli.Session) string {

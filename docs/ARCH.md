@@ -158,6 +158,60 @@ Shutdown is requested over IPC (`dmail daemon stop`) or by SIGINT/SIGTERM; the
 socket file is removed on exit. A second daemon refuses to start if the socket
 is already answering, and a stale socket left by a crash is replaced.
 
+## Folder management (phase 5)
+
+Folders are the first part of dux-mail that *changes* the server rather than
+reading it, so the design is deliberately conservative.
+
+**Roles come from the server, then from names, then from you.** `LIST "" "*"`
+with `RETURN (SPECIAL-USE)` is used when the server advertises RFC 6154;
+otherwise a localised-name table (`Drafts`, `草稿箱`, `草稿`, `已发送邮件`, …)
+resolves the role. `config.toml` can override either:
+
+```toml
+[folders."bot@example.test"]
+drafts = "Entwürfe"     # hand-editable; wins over the name fallback
+sent   = "Gesendet"
+
+[folders."bot@example.test".mailboxes.INBOX]
+uid_validity = 1728000001
+messages = 4
+```
+
+Server-advertised roles are pinned in the cache; name-derived ones are
+recomputed on every call, so a provider that starts advertising `\Drafts` is
+picked up without editing anything. When the server is unreachable the cached
+list is served with `cached: true` and a warning; `folders.list` with
+`refresh: true` refuses to do that.
+
+**A rename is not atomic, so it is treated as a cache-invalidating event.**
+IMAP `RENAME` need not preserve `UIDVALIDITY`, and a half-completed rename can
+leave the source name gone. The daemon therefore does
+`STATUS from` → `RENAME` → `LIST "" "*"` → `STATUS to`, compares the two
+`UIDVALIDITY` values, and drops the cached UIDs for that mailbox when they
+differ (or when either is unknown). Unknown counts as changed: losing a cache
+is cheap, showing stale UIDs is not. The IMAP session is dropped as well, so
+the next `SELECT` cannot inherit state that referred to the old name.
+
+**`INBOX` is refused, not confirmed.** It has special semantics (RFC 7044) and
+no client expects it to vanish; neither `--yes` nor a `confirmed` flag can make
+the rename or delete safe, so both return `conflict`.
+
+**Deleting mail takes two steps.** A mailbox whose `MESSAGES` is non-zero is
+refused unless `confirmed: true`, and `--dry-run` always prints the exact IMAP
+command sequence *and* how many messages would be lost. The QML page mirrors
+this: the delete button opens a confirmation dialog, keeps the page `busy`
+until answered, and shows the command it would run. `INBOX` has no delete
+button at all.
+
+**One mutation at a time per account.** Two concurrent renames on one IMAP
+connection would interleave their responses, so the daemon serialises folder
+mutations and answers `conflict` for the second.
+
+Folder changes are daemon-only (`dmail cli folder-*` says so when no daemon is
+running): the cache, the UIDVALIDITY comparison and the serialisation all live
+in the daemon, and a direct connection would silently lose all three.
+
 ## The QML interface
 
 `dmail ui` renders the window. It is a thin QML layer over a JSON snapshot that

@@ -12,6 +12,13 @@ The socket is created with mode `0600` inside a `0700` directory, so only the
 owning user can connect. There is no authentication beyond that: **never expose
 this socket over a network transport.**
 
+Methods: `ping`, `status`, `list`, `message`, `mailboxes`, `send`,
+`folders.list`, `folders.create`, `folders.rename`, `folders.delete`,
+`draft.save`, `attachment.download`, `shutdown`.
+
+Events (opt-in per request via `subscribe`): `attachment.progress`,
+`attachment.done`, `draft.saved`.
+
 ## Framing
 
 One JSON object per line, terminated by `\n`, in both directions. A connection
@@ -82,6 +89,9 @@ connection; only a transport failure does.
 | `not_found` | The mailbox or UID does not exist. | Stale UID after a delete. |
 | `not_confirmed` | `confirmed` was not true for a real send. | Client skipped acknowledgement. |
 | `send_forbidden` | Recipient outside the send allowlist. | Default allows only the owner. |
+| `conflict` | The operation is refused by policy. | Renaming/deleting `INBOX`; deleting a non-empty mailbox without `confirmed`; a second folder mutation while one is running. |
+| `too_large` | A payload exceeds the configured limit. | An oversized attachment download (phase 5). |
+| `not_implemented` | Reserved method, not wired up yet. | A client built against a newer contract. |
 | `internal_error` | Unexpected daemon failure. | A bug; the daemon stays up. |
 
 `auth_failed` carries a `hint` pointing at the provider's client-access
@@ -246,6 +256,89 @@ Response:
 ```json
 {"v": 1, "id": "5", "ok": true, "data": {"mailboxes": ["Drafts", "INBOX", "Sent", "Trash"]}}
 ```
+
+### `folders.list`
+
+List mailboxes with RFC 6154 roles and per-folder counts. The answer is
+authoritative when the server is reachable; otherwise the per-account cache in
+`config.toml` is served with `cached: true` and a `warning`.
+
+```json
+{"v": 1, "id": "6", "method": "folders.list",
+ "params": {"account": "", "refresh": false}}
+```
+
+```json
+{"v": 1, "id": "6", "ok": true, "data": {
+  "account": "bot@example.test",
+  "folders": [
+    {"name": "INBOX", "delimiter": "/", "messages": 4, "unseen": 3,
+     "uid_validity": 1728000001},
+    {"name": "Drafts", "delimiter": "/", "messages": 0, "unseen": 0,
+     "uid_validity": 1728000002, "special_use": "drafts",
+     "special_use_source": "name"}
+  ],
+  "special": {"drafts": "Drafts", "sent": "Sent", "trash": "Trash"}
+}}
+```
+
+`special_use_source` is `server` (RFC 6154 attribute), `config` (a hand-edited
+override in `config.toml`) or `name` (localised-name fallback: Drafts / 草稿箱 /
+草稿, …). Role selection prefers that order.
+`refresh: true` means "insist on server truth": the cache fallback is disabled
+and an unreachable server is an error.
+
+### `folders.create` / `folders.rename` / `folders.delete`
+
+```json
+{"v": 1, "id": "7", "method": "folders.rename",
+ "params": {"from": "Drafts", "to": "Outbox", "dry_run": false}}
+```
+
+```json
+{"v": 1, "id": "7", "ok": true, "data": {
+  "account": "bot@example.test", "name": "Outbox", "old_name": "Drafts",
+  "uid_validity_before": 1728000002, "uid_validity_after": 1728000002,
+  "cache_invalidated": false, "dry_run": false,
+  "plan": ["STATUS \"Drafts\" (UIDVALIDITY)",
+           "RENAME \"Drafts\" \"Outbox\"",
+           "LIST \"\" \"*\"",
+           "STATUS \"Outbox\" (UIDVALIDITY MESSAGES)"]
+}}
+```
+
+`plan` is the exact IMAP command sequence, so `dry_run: true` is a faithful
+preview. `folders.create` params: `name`, `dry_run`. `folders.delete` params:
+`name`, `confirmed`, `dry_run`.
+
+Rules the daemon enforces, never delegating them to the client:
+
+- **`INBOX` is refused** for rename and delete (`conflict`). Not gated by
+  `confirmed`: no confirmation makes it safe (RFC 7044).
+- **Rename is not atomic.** After `RENAME` the daemon re-runs `LIST`, compares
+  the destination's `UIDVALIDITY` with the source's, and reports the result in
+  `uid_validity_before` / `after`. A change (or an unknown value) sets
+  `cache_invalidated: true` and drops the cached UIDs for that mailbox.
+- **Deleting mail needs consent.** A mailbox whose `MESSAGES` is non-zero is
+  refused unless `confirmed: true`; the `hint` points at `--yes`. The dry run
+  restates how many messages would be lost.
+- **One mutation at a time per account.** A second request while one runs gets
+  `conflict` instead of interleaving two command sequences on one connection.
+
+### Events
+
+A client opts in per request with `subscribe`; events are only written to
+clients that asked for them. An event carries `event` instead of `id`/`ok`:
+
+```json
+{"v": 1, "event": "attachment.progress", "data": {"message_uid": 2, "part_id": 1, "received": 4096, "total": 19431, "percent": 21}}
+```
+
+| Event | Payload | Emitted by |
+|---|---|---|
+| `attachment.progress` | `attachment.progress` data | `attachment.download` |
+| `attachment.done` | `attachment.done` data | `attachment.download` |
+| `draft.saved` | `draft.saved` data | `draft.save` |
 
 ### `send`
 

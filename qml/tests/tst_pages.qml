@@ -256,6 +256,71 @@ TestCase {
         page.destroy()
     }
 
+    // --- folders (S5.1) ---------------------------------------------------
+    function test_foldersPageListsRolesAndCounts() {
+        store.loadDemo()
+        var page = makePage("../pages/FoldersPage.qml")
+        wait(80)
+        compare(page.st.folders.length, 4)
+        compare(page.st.folders[0].name, "INBOX")
+        compare(page.st.folders[1].role, "drafts")
+        compare(page.st.folders[1].roleSource, "name")
+        verify(!page.busy, "page starts idle")
+        var survey = colourSurvey(page)
+        console.log("folders survey: samples=" + survey.total + " distinct=" + survey.distinct)
+        verify(survey.total > 500, "expected a full page of samples")
+        verify(survey.distinct >= 5, "a rendered folder list paints several colours")
+        page.destroy()
+    }
+
+    function test_foldersPageDeleteNeedsConfirmation() {
+        store.loadDemo()
+        var page = makePage("../pages/FoldersPage.qml")
+        wait(60)
+
+        var received = ""
+        page.commandRequested.connect(function (command) { received = command })
+
+        // A folder that still holds mail: the command carries --yes and the
+        // page stays busy until the operator acts.
+        page.requestDelete("Sent", 2)
+        verify(page.busy, "confirming must put the page in busy state")
+        compare(page.pendingName, "Sent")
+        compare(page.pendingHasMail, true)
+        verify(page.pendingCommand.indexOf("folder-delete") >= 0)
+        verify(page.pendingCommand.indexOf("--yes") >= 0,
+               "a folder with mail must require --yes: " + page.pendingCommand)
+
+        page.confirmDelete()
+        verify(received.length > 0, "confirming must emit the command")
+        verify(page.busy, "page stays busy until the change is applied")
+
+        // Cancel clears every trace of the pending action.
+        page.cancelDelete()
+        verify(!page.busy)
+        compare(page.pendingName, "")
+
+        // An empty folder needs no confirmation flag.
+        page.requestDelete("Drafts", 0)
+        compare(page.pendingHasMail, false)
+        verify(page.pendingCommand.indexOf("--yes") < 0,
+               "an empty folder must not ask for --yes: " + page.pendingCommand)
+        page.cancelDelete()
+        page.destroy()
+    }
+
+    function test_foldersPageOfflineIsNotBlank() {
+        // init() leaves the store offline, so the page must explain itself and
+        // must not paint a stale folder list from an earlier test.
+        var page = makePage("../pages/FoldersPage.qml")
+        wait(60)
+        compare(page.st.folders.length, 0, "offline must not keep a stale folder list")
+        var survey = colourSurvey(page)
+        console.log("folders offline survey: samples=" + survey.total + " distinct=" + survey.distinct)
+        verify(survey.distinct >= 4, "offline folder view should still paint text")
+        page.destroy()
+    }
+
     // --- no store at all --------------------------------------------------
     function test_pagesRenderWithoutAStore() {
         // A page created with no store must still render its degraded view.

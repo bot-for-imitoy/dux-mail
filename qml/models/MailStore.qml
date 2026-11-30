@@ -44,6 +44,12 @@ QtObject {
     // Messages: [{ uid, subject, from, date, seen, hasAttachments, size, preview }]
     property var messages: []
 
+    // Mailboxes: [{ name, role, roleSource, messages, unseen, uidValidity }].
+    // Empty when the snapshot predates folder support or the account is offline.
+    property var folders: []
+    property bool foldersCached: false
+    property string foldersWarning: ""
+
     // Attachments of the currently open message:
     property var attachments: []
 
@@ -100,6 +106,9 @@ QtObject {
         messages = []
         current = null
         attachments = []
+        folders = []
+        foldersCached = false
+        foldersWarning = ""
         total = 0
         accountEmail = ""
         source = ""
@@ -148,6 +157,25 @@ QtObject {
         current = null
         attachments = []
 
+        var boxes = []
+        var rawBoxes = doc.folders || []
+        for (var b = 0; b < rawBoxes.length; ++b) {
+            var f = rawBoxes[b] || {}
+            if (!f.name)
+                continue
+            boxes.push({
+                name: String(f.name),
+                role: f.special_use || "",
+                roleSource: f.special_use_source || "",
+                messages: f.messages || 0,
+                unseen: f.unseen || 0,
+                uidValidity: f.uid_validity || 0
+            })
+        }
+        folders = boxes
+        foldersCached = doc.folders_cached === true
+        foldersWarning = doc.folders_warning || ""
+
         if (doc.error) {
             state = "error"
             errorMessage = String(doc.error)
@@ -194,6 +222,15 @@ QtObject {
             send_allowlist: "bot@example.test",
             credential: { kind: "file", secure: false,
                           warning: "credentials are stored in a local file, NOT in the keyring" },
+            folders: [
+                { name: "INBOX", messages: 4, unseen: 3, uid_validity: 1728000001 },
+                { name: "Drafts", special_use: "drafts", special_use_source: "name",
+                  messages: 0, unseen: 0, uid_validity: 1728000002 },
+                { name: "Sent", special_use: "sent", special_use_source: "name",
+                  messages: 2, unseen: 0, uid_validity: 1728000003 },
+                { name: "Trash", special_use: "trash", special_use_source: "name",
+                  messages: 1, unseen: 1, uid_validity: 1728000004 }
+            ],
             messages: [
                 { uid: 3, subject: "HTML only message", from_name: "王五",
                   from_addr: "wangwu@example.test", date: "2025-11-30T11:05:00+08:00",

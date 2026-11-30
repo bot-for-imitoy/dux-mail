@@ -136,6 +136,36 @@ func runIPCChecks(res *SelfTestResult, keepSocket bool) {
 		}
 	}
 
+	var folds ipc.FoldersListData
+	if _, err := client.Call(ipc.MethodFoldersList, ipc.FoldersListParams{}, &folds); err != nil {
+		res.fail("ipc: folders", errors.New(oneLine(err.Error())))
+	} else if len(folds.Folders) < 4 || folds.Special.Drafts == "" {
+		res.fail("ipc: folders", fmt.Errorf("%d folder(s), drafts=%q", len(folds.Folders), folds.Special.Drafts))
+	} else {
+		res.ok("ipc: folders", fmt.Sprintf("%d folder(s), drafts=%s", len(folds.Folders), folds.Special.Drafts))
+	}
+
+	var mutation ipc.FolderMutationData
+	if _, err := client.Call(ipc.MethodFoldersDelete, ipc.FoldersDeleteParams{
+		Name: "Trash", DryRun: true,
+	}, &mutation); err != nil {
+		res.fail("ipc: folder delete dry-run", errors.New(oneLine(err.Error())))
+	} else if len(mutation.Plan) == 0 {
+		res.fail("ipc: folder delete dry-run", fmt.Errorf("no plan returned"))
+	} else {
+		res.ok("ipc: folder delete dry-run", strings.Join(mutation.Plan, " | "))
+	}
+
+	if _, err := client.Call(ipc.MethodFoldersRename, ipc.FoldersRenameParams{
+		From: "INBOX", To: "Box",
+	}, nil); err == nil {
+		res.fail("ipc: INBOX protected", fmt.Errorf("daemon allowed renaming INBOX"))
+	} else if !strings.Contains(err.Error(), "INBOX") {
+		res.fail("ipc: INBOX protected", fmt.Errorf("unexpected error: %v", err))
+	} else {
+		res.ok("ipc: INBOX protected", "rename refused with a conflict")
+	}
+
 	// Unknown method must produce a structured error, not a dropped connection.
 	_, err = client.Call("does-not-exist", nil)
 	var remote *ipc.RemoteError

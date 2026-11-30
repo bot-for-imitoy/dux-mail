@@ -146,6 +146,15 @@ func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 		res.ok("LIST mailboxes", strings.Join(boxes, ", "))
 	}
 
+	if fl, ferr := sess.Folders(true); ferr != nil {
+		res.fail("folders + special-use", ferr)
+	} else if fl.Special["drafts"] == "" || fl.Special["sent"] == "" {
+		res.fail("folders + special-use", fmt.Errorf("roles resolved: %v", fl.Special))
+	} else {
+		res.ok("folders + special-use", fmt.Sprintf("%d folder(s), drafts=%s sent=%s",
+			len(fl.Folders), fl.Special["drafts"], fl.Special["sent"]))
+	}
+
 	if !*skipIPC {
 		runIPCChecks(res, *keepSocket)
 	}

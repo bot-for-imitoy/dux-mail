@@ -323,6 +323,9 @@ type FoldersListData struct {
 	// Cached is true when the answer came from the local cache because the
 	// server could not be reached.
 	Cached bool `json:"cached,omitempty"`
+	// Warning explains a degraded answer, e.g. "server unreachable; showing
+	// the cached folder list".
+	Warning string `json:"warning,omitempty"`
 }
 
 // FoldersListParams selects the account.
@@ -336,17 +339,20 @@ type FoldersListParams struct {
 type FoldersCreateParams struct {
 	Account string `json:"account,omitempty"`
 	Name    string `json:"name"`
+	// DryRun prints the commands without creating anything.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // FoldersRenameParams renames a mailbox.
 //
-// Confirmed is required when the operation could lose local state; renaming
-// INBOX is refused outright regardless.
+// Renaming INBOX is refused outright, never confirmation-gated: no amount of
+// consent makes the rename safe.
 type FoldersRenameParams struct {
-	Account   string `json:"account,omitempty"`
-	From      string `json:"from"`
-	To        string `json:"to"`
-	Confirmed bool   `json:"confirmed"`
+	Account string `json:"account,omitempty"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	// DryRun prints the commands and the source UIDVALIDITY, changes nothing.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // FoldersDeleteParams deletes a mailbox.
@@ -354,6 +360,7 @@ type FoldersDeleteParams struct {
 	Account   string `json:"account,omitempty"`
 	Name      string `json:"name"`
 	Confirmed bool   `json:"confirmed"`
+	DryRun    bool   `json:"dry_run,omitempty"`
 }
 
 // FolderMutationData is the payload of create/rename/delete.
@@ -368,6 +375,9 @@ type FolderMutationData struct {
 	UIDValidityAfter  uint32 `json:"uid_validity_after,omitempty"`
 	// CacheInvalidated reports whether the local message cache was dropped.
 	CacheInvalidated bool `json:"cache_invalidated"`
+	// Plan lists the IMAP commands the operation would (or did) send, in
+	// order, so a dry run is a faithful preview instead of a summary.
+	Plan []string `json:"plan,omitempty"`
 	// DryRun echoes the request; nothing was changed.
 	DryRun bool `json:"dry_run"`
 }

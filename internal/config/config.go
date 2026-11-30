@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Default endpoints for Alibaba enterprise mail (Qiye/Alimail).
@@ -173,6 +174,7 @@ func LoadFromEnv() (*Account, error) {
 //  3. general.default_account from config.toml
 //  4. the first account in config.toml
 type Resolver struct {
+	mu    sync.Mutex // guards cfg mutations and config.toml writes
 	cfg   *Config
 	store *SecretStore
 	path  string

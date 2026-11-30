@@ -31,6 +31,14 @@ func (d *Daemon) Handle(req *ipc.Request) (any, *ipc.Error) {
 		return d.handleMessage(req)
 	case ipc.MethodMailboxes:
 		return d.handleMailboxes(req)
+	case ipc.MethodFoldersList:
+		return d.handleFoldersList(req)
+	case ipc.MethodFoldersCreate:
+		return d.handleFolderCreate(req)
+	case ipc.MethodFoldersRename:
+		return d.handleFolderRename(req)
+	case ipc.MethodFoldersDelete:
+		return d.handleFolderDelete(req)
 	case ipc.MethodSend:
 		return d.handleSend(req)
 	case ipc.MethodShutdown:

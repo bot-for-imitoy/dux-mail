@@ -80,6 +80,7 @@ Window {
                         { label: "Inbox", page: 0 },
                         { label: "Message", page: 1 },
                         { label: "Compose", page: 2 },
+                        { label: "Folders", page: 4 },
                         { label: "Accounts", page: 3 }
                     ]
                     delegate: Rectangle {
@@ -144,6 +145,9 @@ Window {
                 store: store
             }
             AccountsPage {
+                store: store
+            }
+            FoldersPage {
                 store: store
             }
         }

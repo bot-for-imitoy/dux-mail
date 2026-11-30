@@ -17,6 +17,11 @@ import (
 type Config struct {
 	General  General   `toml:"general"`
 	Accounts []Account `toml:"accounts"`
+	// Folders caches each account's mailbox list, keyed by account e-mail.
+	// It is written by the daemon and is safe to hand-edit: a role set here
+	// wins over the name fallback, so a provider with non-standard folder
+	// names can be corrected without code changes.
+	Folders map[string]*FolderCache `toml:"folders,omitempty"`
 }
 
 // General holds process-wide settings.

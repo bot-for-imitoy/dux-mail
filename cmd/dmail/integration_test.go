@@ -466,6 +466,10 @@ func TestUIPrintWritesSnapshot(t *testing.T) {
 			Secure  bool   `json:"secure"`
 			Warning string `json:"warning"`
 		} `json:"credential"`
+		Folders []struct {
+			Name       string `json:"name"`
+			SpecialUse string `json:"special_use"`
+		} `json:"folders"`
 	}
 	if err := json.Unmarshal(data, &snap); err != nil {
 		t.Fatalf("snapshot is not valid JSON: %v", err)
@@ -479,6 +483,13 @@ func TestUIPrintWritesSnapshot(t *testing.T) {
 	}
 	if snap.Credential.Warning == "" {
 		t.Error("downgraded backend must carry a warning for the Accounts page")
+	}
+	// The Folders page needs the folder list in the snapshot.
+	if len(snap.Folders) != 4 {
+		t.Fatalf("snapshot folders = %d, want 4", len(snap.Folders))
+	}
+	if snap.Folders[0].Name != "INBOX" || snap.Folders[1].SpecialUse != "drafts" {
+		t.Errorf("unexpected folders: %+v", snap.Folders)
 	}
 	// No credential material may be present.
 	if strings.Contains(strings.ToLower(string(data)), "\"password\"") {
@@ -549,4 +560,126 @@ func TestAccountsBothSpellings(t *testing.T) {
 				args, []string{"accounts"}, got, reference)
 		}
 	}
+}
+
+// TestCLIFolderLifecycleThroughDaemon exercises S5.1 end to end through the
+// public entry point: list with roles, preview, create, rename, delete.
+func TestCLIFolderLifecycleThroughDaemon(t *testing.T) {
+	e := setup(t)
+	e.startDaemon(t)
+
+	var stdout, stderr bytes.Buffer
+
+	// Listing: roles come from the localised-name fallback on this fake server.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"cli", "folders"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("folders exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"NAME", "ROLE", "UIDVALIDITY", "INBOX", "drafts -> Drafts"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("folders output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Dry run prints the commands and creates nothing.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"cli", "folder-create", "Projects", "--dry-run"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("dry-run exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `CREATE "Projects"`) || !strings.Contains(stdout.String(), "dry run") {
+		t.Errorf("dry-run output should preview CREATE:\n%s", stdout.String())
+	}
+
+	// Real create.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"cli", "folder-create", "Projects"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("create exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "created Projects") {
+		t.Errorf("create output:\n%s", stdout.String())
+	}
+
+	// Rename, with the UIDVALIDITY comparison reported.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"cli", "folder-rename", "Projects", "Projects 2026"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("rename exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Projects -> Projects 2026") {
+		t.Errorf("rename output:\n%s", stdout.String())
+	}
+
+	// INBOX is refused with a structured reason, not a generic failure.
+	// cli.Fail writes to the process stderr, so capture that.
+	msg := captureStderr(t, func() {
+		if code := runWith([]string{"cli", "folder-delete", "INBOX", "--yes"}, io.Discard, io.Discard); code != 1 {
+			t.Errorf("deleting INBOX exit = %d, want 1", code)
+		}
+	})
+	if !strings.Contains(msg, "INBOX cannot be deleted") {
+		t.Errorf("INBOX refusal should be explicit:\n%s", msg)
+	}
+
+	// Delete the mailbox we made (empty, so no --yes required).
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"cli", "folder-delete", "Projects 2026"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("delete exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `DELETE "Projects 2026"`) {
+		t.Errorf("delete should print the executed plan:\n%s", stdout.String())
+	}
+
+	// And it is gone from the listing.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"cli", "folders", "--refresh"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("folders after delete exit = %d, stderr = %s", code, stderr.String())
+	}
+	if strings.Contains(stdout.String(), "Projects 2026") {
+		t.Errorf("deleted folder still listed:\n%s", stdout.String())
+	}
+}
+
+// TestCLIFolderMutationNeedsDaemon documents the refused direct path.
+func TestCLIFolderMutationNeedsDaemon(t *testing.T) {
+	setup(t)
+
+	msg := captureStderr(t, func() {
+		if code := runWith([]string{"cli", "folder-create", "Projects", "--direct"}, io.Discard, io.Discard); code != 1 {
+			t.Errorf("exit = %d, want 1", code)
+		}
+	})
+	if !strings.Contains(msg, "dmail daemon") {
+		t.Errorf("error should point at the daemon:\n%s", msg)
+	}
+}
+
+// captureStderr runs fn with the process stderr redirected to a pipe and
+// returns what was written. cli.Fail writes to os.Stderr directly, so this is
+// the only way to assert on its text.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = old }()
+
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe writer: %v", err)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read pipe: %v", err)
+	}
+	_ = r.Close()
+	return string(data)
 }

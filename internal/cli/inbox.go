@@ -207,8 +207,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return RunAccounts(args[1:], stdout, stderr)
 	case "message", "show":
 		return cmdMessage(args[1:], stdout, stderr)
-	case "mailboxes", "folders":
+	case "mailboxes":
 		return cmdMailboxes(args[1:], stdout, stderr)
+	case "folders":
+		return RunFolders(args[1:], stdout, stderr)
+	case "folder-create":
+		return RunFolderCreate(args[1:], stdout, stderr)
+	case "folder-rename":
+		return RunFolderRename(args[1:], stdout, stderr)
+	case "folder-delete":
+		return RunFolderDelete(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -225,7 +233,11 @@ func usage(w io.Writer) {
 Usage:
   dmail cli inbox     [--limit N] [--mailbox INBOX] [--unseen] [--json] [--demo|--real]
   dmail cli message   <uid> [--mailbox INBOX] [--json] [--demo|--real]
-  dmail cli mailboxes [--json] [--demo|--real]
+  dmail cli mailboxes [--json] [--demo|--real]   bare names
+  dmail cli folders   [--json] [--refresh]       names + roles + counts
+  dmail cli folder-create NAME [--dry-run]
+  dmail cli folder-rename FROM TO [--dry-run]
+  dmail cli folder-delete NAME [--dry-run] [--yes]
   dmail cli selftest  [--json]   end-to-end check against the fake server
   dmail cli unseen    [--mailbox NAME] [--json]   unread count (no side effects)
   dmail cli flag      <uid> --seen|--unread       explicit \Seen change
@@ -241,6 +253,12 @@ Top-level equivalents (same behaviour, shorter):
 
   "dmail cli status" and "dmail cli accounts" remain accepted aliases: they
   forward to the top-level commands, so existing scripts keep working.
+
+Folder changes (create/rename/delete) go through the daemon: it owns the
+  per-account folder cache and the post-rename UIDVALIDITY check. With no
+  daemon running they fail with a hint instead of guessing. INBOX can never be
+  renamed or deleted (RFC 7044). Deleting a folder that still holds mail needs
+  --yes; --dry-run prints the exact IMAP commands and how much mail is at risk.
 
 Sending safety:
   Recipients must be on the allowlist (default: bot@imitoy.top only; override
