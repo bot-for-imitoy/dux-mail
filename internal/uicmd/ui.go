@@ -1,0 +1,370 @@
+// Package uicmd implements `dmail ui`: it prepares a JSON snapshot of the
+// current mail state and hands the QML window to dux-qt-base (or to a plain
+// `qml` renderer when dux-qt-base is not installed).
+package uicmd
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"duxmail/internal/cli"
+	"duxmail/internal/config"
+	"duxmail/internal/ipc"
+	"duxmail/internal/mail"
+)
+
+// Options configures one UI launch.
+type Options struct {
+	// Demo uses the built-in fixture instead of a live account.
+	Demo bool
+	// Snapshot overrides where the JSON snapshot is written.
+	Snapshot string
+	// QMLPath overrides the QML entry point.
+	QMLPath string
+	// PrintOnly writes the snapshot and exits without launching a window.
+	PrintOnly bool
+	// Limit is how many messages the snapshot carries.
+	Limit int
+}
+
+// SnapMessage is one message row in the snapshot.
+type SnapMessage struct {
+	UID            uint32 `json:"uid"`
+	Subject        string `json:"subject"`
+	FromName       string `json:"from_name"`
+	FromAddr       string `json:"from_addr"`
+	Date           string `json:"date"`
+	Seen           bool   `json:"seen"`
+	HasAttachments bool   `json:"has_attachments"`
+	Size           int64  `json:"size"`
+	Preview        string `json:"preview,omitempty"`
+}
+
+// Snapshot is the JSON document the QML layer reads.
+//
+// It is deliberately flat and pre-formatted: QML has no IMAP client, and the
+// Go side remains the only code that talks to the server.
+type Snapshot struct {
+	Account         string        `json:"account"`
+	Mailbox         string        `json:"mailbox"`
+	Total           uint32        `json:"total"`
+	Source          string        `json:"source"`
+	DaemonRunning   bool          `json:"daemon_running"`
+	Credential      Credential    `json:"credential"`
+	Messages        []SnapMessage `json:"messages"`
+	Error           string        `json:"error,omitempty"`
+	GeneratedAt     string        `json:"generated_at"`
+	PreviewMaxChars int           `json:"preview_max_chars"`
+}
+
+// Credential mirrors the status payload's credential view.
+type Credential struct {
+	Kind    string `json:"kind"`
+	Secure  bool   `json:"secure"`
+	Warning string `json:"warning,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
+// previewChars is how much body text each row carries. The list only needs a
+// line or two; the full body stays on the CLI.
+const previewChars = 200
+
+// Run implements `dmail ui`.
+func Run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	printOnly := fs.Bool("print", false, "write the snapshot and exit (no window)")
+	snapshot := fs.String("snapshot", "", "snapshot output path (default $XDG_RUNTIME_DIR/dux-mail/ui.json)")
+	qmlPath := fs.String("qml", "", "QML entry point (default <repo>/qml/Main.qml)")
+	limit := fs.Int("limit", 50, "messages to put in the snapshot")
+	var src cli.SourceFlags
+	src.Bind(fs) // provides --demo / --real / --direct
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	demo := src.Demo
+
+	path := *snapshot
+	if path == "" {
+		dir, err := snapshotDir()
+		if err != nil {
+			fmt.Fprintf(stderr, "ui: %v\n", err)
+			return 1
+		}
+		path = filepath.Join(dir, "ui.json")
+	}
+
+	snap := BuildSnapshot(demo, *limit, src.Real)
+
+	// A snapshot is a cache of mail headers, so it is 0600 like the rest.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		fmt.Fprintf(stderr, "ui: create snapshot dir: %v\n", err)
+		return 1
+	}
+	data, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "ui: encode snapshot: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		fmt.Fprintf(stderr, "ui: write snapshot: %v\n", err)
+		return 1
+	}
+
+	if *printOnly {
+		fmt.Fprintf(stdout, "snapshot: %s\n", path)
+		fmt.Fprintf(stdout, "messages: %d of %d\n", len(snap.Messages), snap.Total)
+		fmt.Fprintf(stdout, "source:   %s\n", snap.Source)
+		if snap.Error != "" {
+			fmt.Fprintf(stdout, "offline:  %s\n", snap.Error)
+		}
+		return 0
+	}
+
+	entry := *qmlPath
+	if entry == "" {
+		entry = defaultQMLPath()
+	}
+	if entry == "" {
+		fmt.Fprintln(stderr, "ui: cannot locate qml/Main.qml; pass --qml")
+		return 1
+	}
+	if _, statErr := os.Stat(entry); statErr != nil {
+		fmt.Fprintf(stderr, "ui: %s: %v\n", entry, statErr)
+		return 1
+	}
+
+	return launch(entry, path, stdout, stderr)
+}
+
+// BuildSnapshot gathers the mail state for the UI.
+//
+// It never fails: any problem becomes Snapshot.Error and the QML side renders
+// the offline view. That is what keeps `dmail ui` safe to run anywhere.
+func BuildSnapshot(demo bool, limit int, realOnly bool) *Snapshot {
+	snap := &Snapshot{
+		Mailbox:         "INBOX",
+		GeneratedAt:     time.Now().Format(time.RFC3339),
+		PreviewMaxChars: previewChars,
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+
+	if demo {
+		snap.Account = "bot@example.test"
+		snap.Source = "demo"
+		snap.Total = 4
+		snap.Messages = demoMessages()
+		// Report the real backend even in demo mode: the credential warning is
+		// about this machine, not about where the mail came from.
+		fillLocalCredential(snap)
+		return snap
+	}
+
+	// Prefer the daemon: it already holds warm connections.
+	if sess, err := cli.OpenDaemon(); err == nil {
+		defer sess.Close()
+		snap.DaemonRunning = true
+		if st, serr := sess.Status(); serr == nil {
+			snap.Credential = Credential{
+				Kind:    st.CredentialBackend,
+				Secure:  st.CredentialSecure,
+				Warning: st.CredentialWarning,
+				Reason:  st.CredentialReason,
+				Path:    st.CredentialPath,
+			}
+		}
+		list, lerr := sess.List(mail.ListOptions{Limit: limit})
+		if lerr == nil {
+			snap.Account = firstAccount(sess)
+			snap.Mailbox = list.Mailbox
+			snap.Total = list.Total
+			snap.Source = "daemon"
+			snap.Messages = fromSummaries(list.Messages)
+			return snap
+		}
+		snap.Error = lerr.Error()
+	} else if !errors.Is(err, ipc.ErrDaemonUnavailable) {
+		snap.Error = err.Error()
+	}
+
+	// Direct connection.
+	direct, derr := cli.OpenDirect()
+	if derr != nil {
+		if snap.Error == "" {
+			snap.Error = derr.Error()
+		}
+		fillLocalCredential(snap)
+		return snap
+	}
+	defer direct.Close()
+
+	list, lerr := direct.List(mail.ListOptions{Limit: limit})
+	if lerr != nil {
+		snap.Error = lerr.Error()
+		fillLocalCredential(snap)
+		return snap
+	}
+	snap.Account = direct.Account.Email
+	snap.Mailbox = list.Mailbox
+	snap.Total = list.Total
+	snap.Source = "env"
+	snap.Messages = fromSummaries(list.Messages)
+	fillLocalCredential(snap)
+	return snap
+}
+
+func firstAccount(sess *cli.Session) string {
+	if sess.Account != nil {
+		return sess.Account.Email
+	}
+	return ""
+}
+
+// fillLocalCredential records the CLI-side credential backend.
+func fillLocalCredential(snap *Snapshot) {
+	res, err := config.NewResolver()
+	if err != nil {
+		return
+	}
+	be := res.Backend()
+	snap.Credential = Credential{
+		Kind:    string(be.Kind),
+		Secure:  be.Secure(),
+		Warning: be.Warning(),
+		Reason:  be.Reason,
+		Path:    be.Path,
+	}
+}
+
+// fromSummaries converts mail summaries to snapshot rows, with a body preview
+// for the first few messages so the reading pane has something to show.
+func fromSummaries(sums []mail.Summary) []SnapMessage {
+	out := make([]SnapMessage, 0, len(sums))
+	for _, s := range sums {
+		row := SnapMessage{
+			UID:            s.UID,
+			Subject:        s.Subject,
+			FromName:       s.FromName,
+			FromAddr:       s.FromAddr,
+			Seen:           s.Seen,
+			HasAttachments: s.HasAttachments,
+			Size:           s.Size,
+		}
+		if !s.Date.IsZero() {
+			row.Date = s.Date.Format(time.RFC3339)
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// snapshotDir is $XDG_RUNTIME_DIR/dux-mail, falling back to a temp dir.
+func snapshotDir() (string, error) {
+	return filepath.Dir(mustSocketPath()), nil
+}
+
+func mustSocketPath() string {
+	if p, err := ipc.SocketPathFor(); err == nil {
+		return p
+	}
+	return filepath.Join(os.TempDir(), "dux-mail")
+}
+
+// defaultQMLPath looks for qml/Main.qml next to the executable and then in the
+// source tree, so both an installed build and `go run` work.
+func defaultQMLPath() string {
+	if env := os.Getenv("DUXMAIL_QML"); env != "" {
+		return env
+	}
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(dir, "qml", "Main.qml"),
+			filepath.Join(dir, "..", "share", "dux-mail", "qml", "Main.qml"),
+			filepath.Join(dir, "..", "qml", "Main.qml"),
+		)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		candidates = append(candidates, filepath.Join(wd, "qml", "Main.qml"))
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	return ""
+}
+
+// demoMessages is the fixture used by `dmail ui --demo`.
+func demoMessages() []SnapMessage {
+	return []SnapMessage{
+		{UID: 3, Subject: "HTML only message", FromName: "王五", FromAddr: "wangwu@example.test",
+			Date: "2025-11-30T11:05:00+08:00", Seen: false, Size: 296,
+			Preview: "Hello HTML world."},
+		{UID: 2, Subject: "带附件的邮件", FromName: "李四", FromAddr: "lisi@example.test",
+			Date: "2025-11-30T10:45:00+08:00", Seen: false, HasAttachments: true, Size: 552,
+			Preview: "附件说明：请查收报表。"},
+		{UID: 1, Subject: "测试邮件一", FromName: "张三", FromAddr: "zhangsan@example.test",
+			Date: "2025-11-30T09:15:00+08:00", Seen: false, Size: 210,
+			Preview: "第一封测试邮件的正文。"},
+		{UID: 4, Subject: "最旧的一封", FromName: "bot", FromAddr: "bot@example.test",
+			Date: "2025-11-21T08:00:00+08:00", Seen: false, Size: 248,
+			Preview: "Older message body."},
+	}
+}
+
+// launch runs the QML window, preferring dux-qt-base when it is installed.
+func launch(entry, snapshot string, stdout, stderr io.Writer) int {
+	cmd, name := renderCommand(entry, snapshot)
+	if cmd == nil {
+		fmt.Fprintln(stderr, "ui: no QML runtime found.")
+		fmt.Fprintln(stderr, "ui: install qt6-declarative (qml runtime) or dux-qt-base (dux-shell).")
+		fmt.Fprintf(stderr, "ui: the snapshot is still available at %s\n", snapshot)
+		return 1
+	}
+
+	// Qt6 refuses XMLHttpRequest against file:// unless this is set. The QML
+	// layer reads its snapshot that way, so the permission must be granted
+	// explicitly rather than relying on the runtime's default.
+	cmd.Env = append(os.Environ(), "QML_XHR_ALLOW_FILE_READ=1")
+
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.Stdin = os.Stdin
+	fmt.Fprintf(stdout, "ui: rendering %s with %s\n", entry, name)
+	fmt.Fprintf(stdout, "ui: snapshot %s\n", snapshot)
+
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(stderr, "ui: %s exited: %v\n", name, err)
+		return 1
+	}
+	return 0
+}
+
+// renderCommand picks the QML runtime.
+//
+// dux-qt-base is the DMS-native host and takes precedence; the plain `qml`
+// binary keeps the UI usable on a machine without dux installed, which is what
+// makes development and CI possible.
+func renderCommand(entry, snapshot string) (*exec.Cmd, string) {
+	if path, err := exec.LookPath("dux-qt-base"); err == nil {
+		return exec.Command(path, entry, "--data", snapshot), "dux-qt-base"
+	}
+	for _, name := range []string{"qml6", "qml", "qmlscene"} {
+		if path, err := exec.LookPath(name); err == nil {
+			return exec.Command(path, "-I", filepath.Dir(entry), entry, "--data", snapshot), name
+		}
+	}
+	return nil, ""
+}

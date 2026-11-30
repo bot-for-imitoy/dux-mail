@@ -1,0 +1,224 @@
+import QtQuick
+import QtQuick.Layouts
+import QtTest
+import ".."
+import "../pages"
+import "../components"
+
+// Pages are attached to a real, visible Window: `visible` only resolves to
+// true inside a shown window, and grabToImage needs a rendered scene.
+TestCase {
+    id: testCase
+    name: "Pages"
+    when: windowShown
+
+    MailStore { id: store }
+
+    Window {
+        id: host
+        width: 640
+        height: 420
+        visible: true
+        color: DuxTheme.background
+    }
+
+    function init() {
+        store.snapshotPath = ""
+        store._enterOffline("No mail snapshot available.")
+    }
+
+    function makePage(path) {
+        var component = Qt.createComponent(path, Component.PreferSynchronous)
+        if (component.status !== Component.Ready) {
+            fail("could not load " + path + ": " + component.errorString())
+            return null
+        }
+        var page = component.createObject(host.contentItem, { "store": store })
+        if (!page) {
+            fail("could not instantiate " + path)
+            return null
+        }
+        page.width = host.contentItem.width
+        page.height = host.contentItem.height
+        wait(60)
+        return page
+    }
+
+    // --- theme ------------------------------------------------------------
+    function test_themeExposesPaletteAndMetrics() {
+        compare(typeof DuxTheme.background, "object")
+        verify(DuxTheme.spacingM > 0)
+        compare(DuxTheme.elide("abcdefghij", 5), "abcd…")
+        // dark palette -> light text
+        compare(DuxTheme.readableTextOn(DuxTheme.background), DuxTheme.text)
+    }
+
+    function test_shortDate() {
+        var now = new Date()
+        compare(DuxTheme.shortDate(now), "now")
+        compare(DuxTheme.shortDate(new Date(now.getTime() - 120000)), "2m")
+        compare(DuxTheme.shortDate(new Date(now.getTime() - 2 * 3600000)), "2h")
+    }
+
+    // --- inbox ------------------------------------------------------------
+    function test_inboxOfflineShowsExplanation() {
+        var page = makePage("../pages/InboxPage.qml")
+        compare(store.state, "offline")
+        verify(store.statusMessage.length > 0)
+
+        var empty = findChild(page, "emptyState")
+        verify(empty !== null, "offline inbox must show an EmptyState")
+        verify(empty.visible)
+        compare(empty.title, "Not connected")
+        verify(empty.message.length > 0)
+
+        var list = findChild(page, "mailList")
+        verify(list !== null)
+        verify(!list.visible, "list must be hidden while offline")
+        page.destroy()
+    }
+
+    function test_inboxReadyShowsList() {
+        store.loadDemo()
+        var page = makePage("../pages/InboxPage.qml")
+        compare(store.state, "ready")
+        compare(store.messages.length, 4)
+
+        var list = findChild(page, "mailList")
+        verify(list !== null)
+        verify(list.visible)
+        compare(list.count, 4)
+
+        var empty = findChild(page, "emptyState")
+        verify(!empty.visible, "empty state must be hidden once messages load")
+        page.destroy()
+    }
+
+    // --- pixel assertions ------------------------------------------------
+    // grabImage renders the item into an image we can sample directly. A blank
+    // page yields one colour; a rendered one yields many. This is the cheap
+    // equivalent of a screenshot check, and it needs no files on disk.
+    function colourSurvey(item) {
+        var img = grabImage(item)
+        var counts = {}
+        var total = 0
+        for (var y = 4; y < img.height; y += 11) {
+            for (var x = 4; x < img.width; x += 11) {
+                var px = img.pixel(x, y)
+                var key = px.r.toFixed(2) + "," + px.g.toFixed(2) + "," + px.b.toFixed(2)
+                counts[key] = (counts[key] || 0) + 1
+                total++
+            }
+        }
+        return { distinct: Object.keys(counts).length, total: total, counts: counts }
+    }
+
+    // fractionOf returns how many samples match a colour, as a ratio.
+    function fractionOf(survey, colour) {
+        var key = colour.r.toFixed(2) + "," + colour.g.toFixed(2) + "," + colour.b.toFixed(2)
+        return (survey.counts[key] || 0) / survey.total
+    }
+
+    function test_inboxRendersNonBlankPixels() {
+        store.loadDemo()
+        var page = makePage("../pages/InboxPage.qml")
+        wait(80)
+        var survey = colourSurvey(page)
+        console.log("inbox survey: samples=" + survey.total + " distinct=" + survey.distinct)
+        verify(survey.total > 500, "expected a full page of samples")
+        verify(survey.distinct >= 5,
+               "a rendered page paints several colours, got " + survey.distinct)
+
+        // The theme background must dominate: this catches an all-white or
+        // fully transparent render, which a bare "distinct colours" check misses.
+        var bgFraction = fractionOf(survey, DuxTheme.background)
+        console.log("inbox background fraction: " + bgFraction.toFixed(3))
+        verify(bgFraction > 0.05, "background colour should cover a visible share")
+        page.destroy()
+    }
+
+    function test_offlinePageIsNotBlank() {
+        // The degraded view must paint text, not an empty rectangle.
+        var page = makePage("../pages/InboxPage.qml")
+        wait(80)
+        var survey = colourSurvey(page)
+        console.log("offline survey: samples=" + survey.total + " distinct=" + survey.distinct)
+        verify(survey.distinct >= 4,
+               "offline view should still paint text and chrome, got " + survey.distinct)
+        page.destroy()
+    }
+
+    function test_accountsWarningPaintsWarningColour() {
+        store.loadDemo()
+        var page = makePage("../pages/AccountsPage.qml")
+        wait(80)
+        var survey = colourSurvey(page)
+        // The banner tints the surface with the warning hue; the tint must show
+        // up somewhere in the sampled colours.
+        var found = false
+        for (var key in survey.counts) {
+            var parts = key.split(",")
+            var r = parseFloat(parts[0]), g = parseFloat(parts[1]), b = parseFloat(parts[2])
+            // warning #e0af68 is warm: red clearly above blue.
+            if (r > 0.45 && r < 0.98 && r > b + 0.12 && g > b) {
+                found = true
+                break
+            }
+        }
+        verify(found, "the credential warning should paint a warm accent")
+        page.destroy()
+    }
+
+    // --- message ----------------------------------------------------------
+    function test_messagePageWithoutSelection() {
+        store.loadDemo()
+        var page = makePage("../pages/MessagePage.qml")
+        var empty = findChild(page, "emptyState")
+        verify(empty !== null)
+        verify(empty.visible, "message page should prompt for a selection")
+        page.destroy()
+    }
+
+    function test_messagePageRendersBody() {
+        store.loadDemo()
+        store.open(2)
+        var page = makePage("../pages/MessagePage.qml")
+        var body = findChild(page, "bodyText")
+        verify(body !== null)
+        compare(body.text.length > 0, true)
+        page.destroy()
+    }
+
+    // --- accounts ---------------------------------------------------------
+    function test_accountsPageShowsCredentialWarning() {
+        store.loadDemo()
+        var page = makePage("../pages/AccountsPage.qml")
+        var banner = findChild(page, "credentialBanner")
+        verify(banner !== null, "accounts page must expose the credential banner")
+        verify(banner.visible, "file backend must surface a warning")
+        verify(banner.detail.length > 0, "warning must explain the risk")
+        page.destroy()
+    }
+
+    function test_accountsPageOffline() {
+        var page = makePage("../pages/AccountsPage.qml")
+        var empty = findChild(page, "emptyState")
+        verify(empty !== null)
+        verify(empty.visible)
+        page.destroy()
+    }
+
+    // --- no store at all --------------------------------------------------
+    function test_pagesRenderWithoutAStore() {
+        // A page created with no store must still render its degraded view.
+        var component = Qt.createComponent("../pages/InboxPage.qml", Component.PreferSynchronous)
+        var page = component.createObject(host.contentItem, {})
+        verify(page !== null, "page must instantiate without a store")
+        page.width = host.contentItem.width
+        page.height = host.contentItem.height
+        wait(60)
+        var empty = findChild(page, "emptyState")
+        verify(empty !== null && empty.visible)
+        page.destroy()
+    }
+}

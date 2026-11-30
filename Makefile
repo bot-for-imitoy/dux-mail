@@ -3,10 +3,13 @@
 BINDIR := bin
 BINARY := $(BINDIR)/dmail
 
+QMLTESTRUNNER ?= /usr/lib/qt6/bin/qmltestrunner
+XVFB_RUN      ?= xvfb-run -a
+
 GO     ?= go
 PREFIX ?= /usr/local
 
-.PHONY: all build test vet fmt check selftest demo clean install run-daemon
+.PHONY: all build test vet fmt check selftest demo clean install run-daemon qml-test
 
 all: check build
 
@@ -23,12 +26,22 @@ vet:
 fmt:
 	gofmt -l -w ./cmd ./internal
 
+# qml-test runs the QML unit and pixel tests under a headless X server.
+# QML_XHR_ALLOW_FILE_READ=1 is required for Qt6 to let the snapshot loader read
+# a file:// URL; the launcher sets the same variable for the real window.
+qml-test:
+	@command -v $(QMLTESTRUNNER) >/dev/null 2>&1 || { \
+		echo "qmltestrunner not found; install qt6-declarative"; exit 1; }
+	QML_XHR_ALLOW_FILE_READ=1 $(XVFB_RUN) $(QMLTESTRUNNER) \
+		-input qml/tests -import qml
+
 # check is what CI should run: formatting must be clean, then vet and tests.
 check:
 	@out=$$(gofmt -l ./cmd ./internal); \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	$(GO) vet ./...
 	$(GO) test ./... -count=1
+	$(MAKE) qml-test
 
 # selftest runs the full dial -> SELECT -> FETCH -> MIME chain against the
 # built-in fake IMAP server, then starts a real daemon and exercises the IPC

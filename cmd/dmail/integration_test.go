@@ -427,3 +427,100 @@ func TestNoBinaryInRepoRoot(t *testing.T) {
 		}
 	}
 }
+
+// TestUIPrintWritesSnapshot exercises `dmail ui --print` end to end: it must
+// write a 0600 snapshot and report the degraded state cleanly when there is no
+// account at all.
+func TestUIPrintWritesSnapshot(t *testing.T) {
+	setup(t)
+	snapPath := filepath.Join(t.TempDir(), "ui.json")
+
+	var stdout, stderr bytes.Buffer
+	code := runWith([]string{"ui", "--demo", "--print", "--snapshot", snapPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+
+	info, err := os.Stat(snapPath)
+	if err != nil {
+		t.Fatalf("snapshot not written: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("snapshot permissions = %04o, want 0600", perm)
+	}
+
+	data, err := os.ReadFile(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap struct {
+		Account  string `json:"account"`
+		Source   string `json:"source"`
+		Total    uint32 `json:"total"`
+		Messages []struct {
+			UID     uint32 `json:"uid"`
+			Subject string `json:"subject"`
+		} `json:"messages"`
+		Credential struct {
+			Kind    string `json:"kind"`
+			Secure  bool   `json:"secure"`
+			Warning string `json:"warning"`
+		} `json:"credential"`
+	}
+	if err := json.Unmarshal(data, &snap); err != nil {
+		t.Fatalf("snapshot is not valid JSON: %v", err)
+	}
+	if snap.Source != "demo" || snap.Total != 4 || len(snap.Messages) != 4 {
+		t.Errorf("unexpected snapshot: source=%q total=%d messages=%d",
+			snap.Source, snap.Total, len(snap.Messages))
+	}
+	if snap.Credential.Secure {
+		t.Error("file backend must not be reported secure")
+	}
+	if snap.Credential.Warning == "" {
+		t.Error("downgraded backend must carry a warning for the Accounts page")
+	}
+	// No credential material may be present.
+	if strings.Contains(strings.ToLower(string(data)), "\"password\"") {
+		t.Error("snapshot contains a password field")
+	}
+}
+
+// TestUIWithoutAccountStillProducesSnapshot is the offline guarantee: even with
+// no account and no daemon, `dmail ui --print` succeeds and explains itself.
+func TestUIWithoutAccountStillProducesSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(dir, "run"))
+	t.Setenv("DUXMAIL_CREDENTIAL_BACKEND", "file")
+	for _, k := range []string{"DUXMAIL_EMAIL", "DUXMAIL_PASSWORD", "DUXMAIL_TEST_EMAIL", "DUXMAIL_TEST_PASSWORD"} {
+		t.Setenv(k, "")
+	}
+	_ = os.Unsetenv("DUXMAIL_EMAIL")
+	_ = os.Unsetenv("DUXMAIL_PASSWORD")
+
+	snapPath := filepath.Join(dir, "ui.json")
+	var stdout, stderr bytes.Buffer
+	code := runWith([]string{"ui", "--print", "--snapshot", snapPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("offline ui --print should still succeed; exit %d, stderr %s", code, stderr.String())
+	}
+
+	data, err := os.ReadFile(snapPath)
+	if err != nil {
+		t.Fatalf("snapshot missing: %v", err)
+	}
+	var snap struct {
+		Error    string `json:"error"`
+		Messages []any  `json:"messages"`
+	}
+	if err := json.Unmarshal(data, &snap); err != nil {
+		t.Fatalf("snapshot is not valid JSON: %v", err)
+	}
+	if snap.Error == "" {
+		t.Error("offline snapshot should carry an error explanation")
+	}
+	if len(snap.Messages) != 0 {
+		t.Errorf("offline snapshot has %d messages", len(snap.Messages))
+	}
+}

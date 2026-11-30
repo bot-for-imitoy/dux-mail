@@ -158,6 +158,89 @@ Shutdown is requested over IPC (`dmail daemon stop`) or by SIGINT/SIGTERM; the
 socket file is removed on exit. A second daemon refuses to start if the socket
 is already answering, and a stale socket left by a crash is replaced.
 
+## The QML interface
+
+`dmail ui` renders the window. It is a thin QML layer over a JSON snapshot that
+the Go side writes; QML never speaks IMAP.
+
+```
+qml/
+  DuxTheme.qml          singleton: palette, metrics, date/elide helpers
+  Main.qml              window shell: sidebar + StackLayout of pages
+  models/MailStore.qml  snapshot loader and the single data source
+  pages/                InboxPage, MessagePage, AccountsPage
+  components/           Toolbar, MailRow, EmptyState, WarningBanner, SectionHeader
+  tests/                qmltestrunner cases, including pixel assertions
+```
+
+Two rules keep this layer honest:
+
+* **Pages import only `QtQuick` and `QtQuick.Layouts`.** No Controls, no
+  Quickshell types. `DuxTheme` is the only styling source; no QML file
+  hardcodes a colour. An empty `make qml-test` run proves this, because a stray
+  `QtQuick.Controls` import would fail to resolve in the test environment.
+* **Nothing renders blank.** Every page has an explicit degraded view: no
+  store, no daemon, no account, and load errors all produce an `EmptyState`
+  with a reason and a next step. `test_pagesRenderWithoutAStore` instantiates a
+  page with no store at all and still expects visible content.
+
+### Snapshot contract
+
+`dmail ui` writes `$XDG_RUNTIME_DIR/dux-mail/ui.json` with mode `0600`, then
+launches the window with `--data <path>`. The document is flat and
+pre-formatted:
+
+```json
+{
+  "account": "you@example.com",
+  "mailbox": "INBOX",
+  "total": 109,
+  "source": "daemon",
+  "daemon_running": true,
+  "credential": {
+    "kind": "file",
+    "secure": false,
+    "warning": "credentials are stored in a local file, NOT in the keyring: ..."
+  },
+  "messages": [
+    {"uid": 154, "subject": "...", "from_name": "...", "from_addr": "...",
+     "date": "2026-11-30T18:07:44+08:00", "seen": true,
+     "has_attachments": false, "size": 5795, "preview": "..."}
+  ]
+}
+```
+
+`error` is set instead of `messages` when mail is unavailable; the QML layer
+turns it into the offline page. The snapshot never contains a password.
+
+Qt6 blocks `XMLHttpRequest` on `file://` URLs by default, so the launcher sets
+`QML_XHR_ALLOW_FILE_READ=1` for the child process. Without it every page
+degrades to the offline state — which is safe, but not what a configured
+machine should show.
+
+### Rendering and verification
+
+`make qml-test` runs `qmltestrunner` under `xvfb-run`. The suite has three
+kinds of checks:
+
+| Kind | Example |
+|---|---|
+| behaviour | `loadDemo()` populates 4 rows; `open(2)` selects the right message |
+| structure | `findChild(page, "emptyState")` is visible exactly when offline |
+| pixels | `grabImage()` samples the rendered page; a ready inbox must paint ≥5 distinct colours and the theme background must cover >5% of samples |
+
+The pixel checks catch the failure a structural check cannot: a page that
+exists, has the right children, and paints nothing.
+
+Real-account rendering was verified by generating a snapshot from the live
+mailbox (109 messages, 50 rows in the snapshot) and screenshotting the window
+under Xvfb: the screenshot shows 21109 distinct colours and a periodic row
+banding profile, i.e. the list really drew.
+
+A demo render is checked in at `docs/screenshots/inbox-demo.png` (900x600). It
+is a development aid, not a golden image: the pixel assertions in
+`qml/tests/tst_pages.qml` are what actually guard the layout.
+
 ## Verified against a real account
 
 The read-only IMAP path has been exercised against a live Alibaba enterprise

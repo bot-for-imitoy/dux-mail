@@ -4,17 +4,21 @@ A mail client for the Dux Shell (DMS) desktop, in the style of dux-files and
 dux-calendar. One binary, `dmail`, with a headless CLI, a daemon, and a QML
 interface.
 
-**Status: phase 2 — CLI, daemon, IPC, credential store.** Sending, attachments
-and the QML interface arrive in phases 4-6; see `docs/ARCH.md` for the layering
+**Status: phase 3 — CLI, daemon, IPC, credential store, QML interface.**
+Sending and attachments arrive in phase 4; see `docs/ARCH.md` for the layering
 and `docs/IPC.md` for the socket protocol.
 
 ## Build
 
 ```sh
-make check      # gofmt + vet + tests (this is what CI runs)
+make check      # gofmt + vet + Go tests + QML tests (this is what CI runs)
 make build      # -> bin/dmail   (build output lives in bin/, never in the repo root)
 make selftest   # end-to-end, including a real daemon over the socket
+make qml-test   # QML unit and pixel tests under xvfb
 ```
+
+The QML tests need `qt6-declarative` (for `qmltestrunner`) and `xvfb-run`; they
+skip nothing silently — `make qml-test` fails loudly if the runner is missing.
 
 Build artifacts go to **`bin/`** only. Keep the repository root free of
 binaries: a stale root-level `dmail` is the fastest way to test the wrong
@@ -53,6 +57,23 @@ dmail selftest — source=demo
 
 9 passed, 0 failed in 9ms
 ```
+
+## The interface
+
+```console
+$ ./bin/dmail ui                 # real account (daemon preferred)
+$ ./bin/dmail ui --demo          # built-in fixture, no account needed
+$ ./bin/dmail ui --print         # write the snapshot and exit
+```
+
+Three pages: **Inbox**, **Message**, **Accounts**. The window is plain
+`QtQuick` + `QtQuick.Layouts` over a thin `DuxTheme` singleton, so dux-qt-base
+can restyle it without touching any page. With no daemon, no account, or no
+snapshot, every page still renders an explicit explanation instead of a blank
+window.
+
+A demo render is checked in at `docs/screenshots/inbox-demo.png`; the pixel
+checks that guard it are described in `docs/ARCH.md`.
 
 ## Daemon and IPC
 

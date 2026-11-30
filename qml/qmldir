@@ -1,0 +1,2 @@
+singleton DuxTheme 1.0 DuxTheme.qml
+MailStore 1.0 models/MailStore.qml

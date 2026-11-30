@@ -1,0 +1,28 @@
+{
+  "account": "bot@example.test",
+  "mailbox": "INBOX",
+  "total": 4,
+  "source": "demo",
+  "daemon_running": false,
+  "credential": {
+    "kind": "file",
+    "secure": false,
+    "warning": "credentials are stored in a local file, NOT in the keyring: /home/u/.config/dux-mail/credentials (unencrypted; requires 0600 permissions)"
+  },
+  "generated_at": "2025-11-30T12:00:00+08:00",
+  "preview_max_chars": 200,
+  "messages": [
+    {"uid": 3, "subject": "HTML only message", "from_name": "王五",
+     "from_addr": "wangwu@example.test", "date": "2025-11-30T11:05:00+08:00",
+     "seen": false, "has_attachments": false, "size": 296, "preview": "Hello HTML world."},
+    {"uid": 2, "subject": "带附件的邮件", "from_name": "李四",
+     "from_addr": "lisi@example.test", "date": "2025-11-30T10:45:00+08:00",
+     "seen": false, "has_attachments": true, "size": 552, "preview": "附件说明"},
+    {"uid": 1, "subject": "测试邮件一", "from_name": "张三",
+     "from_addr": "zhangsan@example.test", "date": "2025-11-30T09:15:00+08:00",
+     "seen": false, "has_attachments": false, "size": 210, "preview": "first"},
+    {"uid": 4, "subject": "最旧的一封", "from_name": "bot",
+     "from_addr": "bot@example.test", "date": "2025-11-21T08:00:00+08:00",
+     "seen": false, "has_attachments": false, "size": 248, "preview": "older"}
+  ]
+}

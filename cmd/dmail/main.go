@@ -14,6 +14,7 @@ import (
 
 	"duxmail/internal/cli"
 	"duxmail/internal/daemoncmd"
+	"duxmail/internal/uicmd"
 )
 
 const version = "0.1.0"
@@ -48,8 +49,7 @@ func runWith(args []string, stdout, stderr io.Writer) int {
 	case "daemon":
 		return daemoncmd.Run(args[1:], stdout, stderr)
 	case "ui":
-		fmt.Fprintln(stderr, "ui: not implemented yet (phase 3)")
-		return 1
+		return uicmd.Run(args[1:], stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "dmail %s\n", version)
 		return 0
