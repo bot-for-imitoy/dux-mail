@@ -1,0 +1,74 @@
+// Command dmail is the dux-mail client.
+//
+// Subcommands:
+//
+//	dmail cli ...     headless mail access (no GUI dependencies)
+//	dmail daemon      long-running IMAP/SMTP + IPC server (phase 2)
+//	dmail ui          QML interface, loaded by dux-qt-base (phase 3)
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"duxmail/internal/cli"
+)
+
+const version = "0.1.0"
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+// run dispatches a command line with the process's standard streams.
+func run(args []string) int {
+	return runWith(args, os.Stdout, os.Stderr)
+}
+
+// runWith dispatches a command line with explicit streams, which keeps the
+// entry point testable.
+func runWith(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintf(stderr, "dmail %s — dux-mail client\n\n", version)
+		rootUsage(stderr)
+		return 2
+	}
+	switch args[0] {
+	case "cli":
+		return cli.Run(args[1:], stdout, stderr)
+	case "selftest":
+		return cli.RunSelfTest(args[1:], stdout, stderr)
+	case "daemon":
+		fmt.Fprintln(stderr, "daemon: not implemented yet (phase 2)")
+		return 1
+	case "ui":
+		fmt.Fprintln(stderr, "ui: not implemented yet (phase 3)")
+		return 1
+	case "version", "--version", "-v":
+		fmt.Fprintf(stdout, "dmail %s\n", version)
+		return 0
+	case "help", "-h", "--help":
+		rootUsage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown command %q\n\n", args[0])
+		rootUsage(stderr)
+		return 2
+	}
+}
+
+func rootUsage(w io.Writer) {
+	fmt.Fprint(w, `dmail — dux-mail client
+
+Usage:
+  dmail cli <command>   headless mail access (inbox, message, mailboxes)
+  dmail selftest        end-to-end check against the built-in fake server
+  dmail daemon          IMAP/SMTP daemon with Unix-socket IPC
+  dmail ui              QML interface loaded by dux-qt-base
+  dmail version
+  dmail help
+
+Run `+"`dmail cli help`"+` for CLI details.
+`)
+}
