@@ -117,6 +117,64 @@ func (s *SourceFlags) Open(w io.Writer) (*Session, int) {
 	return sess, 0
 }
 
+// splitArgs separates flags from positional arguments so that flags may appear
+// after positionals, e.g. `dmail cli message 154 --json`.
+//
+// Go's flag package stops parsing at the first non-flag argument, which would
+// silently ignore every flag that follows a UID. This helper walks the list,
+// keeps flags (and their values, for non-boolean flags) in order, and returns
+// the remaining positionals separately.
+func splitArgs(fs *flag.FlagSet, args []string) (flags, positional []string) {
+	isBool := map[string]bool{}
+	fs.VisitAll(func(f *flag.Flag) {
+		if bv, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bv.IsBoolFlag() {
+			isBool[f.Name] = true
+		}
+	})
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			// Everything after -- is positional by convention.
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			positional = append(positional, a)
+			continue
+		}
+
+		name := strings.TrimLeft(a, "-")
+		hasInlineValue := strings.Contains(name, "=")
+		if hasInlineValue {
+			name = name[:strings.Index(name, "=")]
+		}
+		flags = append(flags, a)
+
+		if hasInlineValue || isBool[name] {
+			continue
+		}
+		// A non-boolean flag consumes the next argument as its value.
+		if i+1 < len(args) {
+			flags = append(flags, args[i+1])
+			i++
+		}
+	}
+	return flags, positional
+}
+
+// parseArgs parses args allowing flags after positionals, returning the
+// positionals that were not consumed by the flag set.
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	flags, positional := splitArgs(fs, args)
+	if err := fs.Parse(flags); err != nil {
+		return nil, err
+	}
+	// fs.Parse may still have its own positionals if the caller passed --;
+	// merge them while preserving order.
+	return append(fs.Args(), positional...), nil
+}
+
 // oneLine collapses a multi-line error to its first line so that the short
 // skip notice stays readable; `--real` still prints the whole hint.
 func oneLine(s string) string {
@@ -139,6 +197,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return RunSelfTest(args[1:], stdout, stderr)
 	case "status":
 		return RunStatus(args[1:], stdout, stderr)
+	case "unseen":
+		return RunUnseen(args[1:], stdout, stderr)
+	case "flag":
+		return RunFlag(args[1:], stdout, stderr)
 	case "accounts":
 		return RunAccounts(args[1:], stdout, stderr)
 	case "message", "show":
@@ -164,6 +226,8 @@ Usage:
   dmail cli mailboxes [--json] [--demo|--real]
   dmail cli selftest  [--json]   end-to-end check against the fake server
   dmail cli status    [--json]   daemon state, credential backend, accounts
+  dmail cli unseen    [--mailbox NAME] [--json]   unread count (no side effects)
+  dmail cli flag      <uid> --seen|--unread       explicit \Seen change
   dmail cli accounts  [list] [--json]
   dmail cli accounts  set-password <email> --stdin
   dmail cli help
@@ -203,7 +267,7 @@ func runInbox(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "emit machine-readable JSON")
 	var src SourceFlags
 	src.Bind(fs)
-	if err := fs.Parse(args); err != nil {
+	if _, err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 
@@ -251,17 +315,18 @@ func cmdMessage(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "emit machine-readable JSON")
 	var src SourceFlags
 	src.Bind(fs)
-	if err := fs.Parse(args); err != nil {
+	positional, err := parseArgs(fs, args)
+	if err != nil {
 		return 2
 	}
 
 	var uid uint32
 	if *uidFlag > 0 {
 		uid = uint32(*uidFlag)
-	} else if fs.NArg() >= 1 {
-		n, err := parseUint(fs.Arg(0))
-		if err != nil {
-			fmt.Fprintf(stderr, "message: invalid uid %q\n", fs.Arg(0))
+	} else if len(positional) >= 1 {
+		n, perr := parseUint(positional[0])
+		if perr != nil {
+			fmt.Fprintf(stderr, "message: invalid uid %q\n", positional[0])
 			return 2
 		}
 		uid = n
@@ -323,7 +388,7 @@ func cmdMailboxes(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "emit machine-readable JSON")
 	var src SourceFlags
 	src.Bind(fs)
-	if err := fs.Parse(args); err != nil {
+	if _, err := parseArgs(fs, args); err != nil {
 		return 2
 	}
 

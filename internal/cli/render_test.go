@@ -232,3 +232,57 @@ func newTestFlagSet(t *testing.T) *flag.FlagSet {
 	fs.SetOutput(io.Discard)
 	return fs
 }
+
+func TestSplitArgsAllowsFlagsAfterPositionals(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	asJSON := fs.Bool("json", false, "")
+	mailbox := fs.String("mailbox", "INBOX", "")
+	var src SourceFlags
+	src.Bind(fs)
+
+	positional, err := parseArgs(fs, []string{"154", "--json", "--mailbox", "Sent", "--real"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(positional) != 1 || positional[0] != "154" {
+		t.Errorf("positional = %v, want [154]", positional)
+	}
+	if !*asJSON || !src.Real || *mailbox != "Sent" {
+		t.Errorf("flags not parsed: json=%v real=%v mailbox=%q", *asJSON, src.Real, *mailbox)
+	}
+}
+
+func TestSplitArgsHandlesEqualsForm(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	mailbox := fs.String("mailbox", "INBOX", "")
+	limit := fs.Int("limit", 0, "")
+
+	positional, err := parseArgs(fs, []string{"--mailbox=Sent", "42", "--limit=7"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if *mailbox != "Sent" || *limit != 7 {
+		t.Errorf("mailbox=%q limit=%d", *mailbox, *limit)
+	}
+	if len(positional) != 1 || positional[0] != "42" {
+		t.Errorf("positional = %v", positional)
+	}
+}
+
+func TestSplitArgsPreservesNegativeNonFlag(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var src SourceFlags
+	src.Bind(fs)
+
+	// A bare "-" is positional, not a flag.
+	positional, err := parseArgs(fs, []string{"-", "x"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(positional) != 2 {
+		t.Errorf("positional = %v, want two entries", positional)
+	}
+}

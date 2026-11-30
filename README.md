@@ -101,11 +101,39 @@ loudly in both the daemon log and `dmail cli status`. See the risk note in
 
 ## Using a real account
 
+Credentials are read from the environment, never from the command line. Source
+them from a `0600` file so no password ends up in your shell history or in a
+process listing:
+
 ```sh
-export DUXMAIL_EMAIL='you@example.com'
-export DUXMAIL_PASSWORD='...'          # prefer a client-specific password
-./dmail cli inbox --limit 5 --json
+# ~/.config/dux-mail/imap-test.env, mode 0600, never committed
+#   DUXMAIL_TEST_EMAIL=you@example.com
+#   DUXMAIL_TEST_PASSWORD=...              # prefer a client-specific password
+#   DUXMAIL_TEST_IMAP_HOST=imap.qiye.aliyun.com
+#   DUXMAIL_TEST_IMAP_PORT=993
+set -a; . ~/.config/dux-mail/imap-test.env; set +a
+export DUXMAIL_EMAIL="$DUXMAIL_TEST_EMAIL"
+export DUXMAIL_PASSWORD="$DUXMAIL_TEST_PASSWORD"
+export DUXMAIL_IMAP_HOST="$DUXMAIL_TEST_IMAP_HOST"
+export DUXMAIL_IMAP_PORT="$DUXMAIL_TEST_IMAP_PORT"
+
+./dmail cli inbox --limit 5 --real      # --real: fail loudly, never fall back
+./dmail cli unseen --real               # unread count, no side effects
+./dmail cli message <uid> --real        # body; does not mark the mail read
+./dmail cli inbox --limit 5 --json      # same data as JSON
 ```
+
+Reading never marks a message read. That is a separate, explicit action:
+
+```sh
+./dmail cli flag <uid> --seen --real    # mark read
+./dmail cli flag <uid> --unread --real  # mark unread again
+```
+
+Verified against a live Alibaba enterprise mailbox: `SELECT INBOX` reported 109
+messages, summaries and MIME bodies parse correctly, and the unread count is
+unchanged by a body fetch. Details in
+[`docs/ARCH.md`](docs/ARCH.md#verified-against-a-real-account).
 
 Optional overrides: `DUXMAIL_IMAP_HOST`, `DUXMAIL_IMAP_PORT`,
 `DUXMAIL_IMAP_SECURITY` (`ssl`|`starttls`|`none`), `DUXMAIL_SMTP_HOST`,
@@ -114,7 +142,8 @@ verification and is meant for local test servers only.
 
 If the provider rejects the credentials, the CLI prints a one-line redacted
 reason and continues against the fake server, exiting `0`. Use `--real` to
-make that failure fatal and print the full provider hint.
+make that failure fatal and print the full provider hint — which is what you
+want when diagnosing a real account.
 
 ### Alibaba enterprise mail (Qiye/Alimail)
 
@@ -132,6 +161,8 @@ dmail cli inbox     [--limit N] [--mailbox NAME] [--unseen] [--json]
 dmail cli message   <uid> [--mailbox NAME] [--json] [--demo|--real|--direct]
 dmail cli mailboxes [--json] [--demo|--real|--direct]
 dmail cli status    [--json]        daemon state, credential backend, accounts
+dmail cli unseen    [--mailbox NAME] [--json]    unread count (STATUS, cheap)
+dmail cli flag      <uid> --seen|--unread        explicit \Seen change
 dmail cli accounts  [list] [--json]
 dmail cli accounts  set-password <email> --stdin
 dmail daemon        [--background] [--socket PATH] [--config PATH]

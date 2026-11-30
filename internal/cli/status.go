@@ -284,3 +284,99 @@ func trimTrailingNewlines(s string) string {
 }
 
 var _ = time.Now
+
+// RunUnseen prints how many messages in a mailbox are unread.
+//
+// It uses IMAP STATUS, so it is cheap and has no side effects.
+func RunUnseen(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("unseen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	mailbox := fs.String("mailbox", "INBOX", "mailbox to check")
+	asJSON := fs.Bool("json", false, "emit machine-readable JSON")
+	var src SourceFlags
+	src.Bind(fs)
+	if _, err := parseArgs(fs, args); err != nil {
+		return 2
+	}
+
+	sess, code := src.Open(stderr)
+	if sess == nil {
+		return code
+	}
+	defer sess.Close()
+
+	if sess.Client == nil {
+		fmt.Fprintln(stderr, "unseen: requires a direct connection; add --direct")
+		return 2
+	}
+	n, err := sess.Client.UnseenCount(*mailbox)
+	if err != nil {
+		Fail("unseen", err)
+		return 1
+	}
+	if *asJSON {
+		if err := PrintJSON(stdout, map[string]any{
+			"mailbox": *mailbox,
+			"unseen":  n,
+			"source":  string(sess.Source),
+		}); err != nil {
+			Fail("unseen", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintf(stdout, "%s: %d unread\n", *mailbox, n)
+	return 0
+}
+
+// RunFlag sets or clears the \Seen flag on one message.
+//
+// This is the explicit, opt-in counterpart to reading: `dmail cli message`
+// never changes flags, so marking read is a separate deliberate action.
+func RunFlag(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("flag", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	mailbox := fs.String("mailbox", "INBOX", "mailbox containing the message")
+	shownFlag := fs.Bool("seen", false, "mark the message read (add \\Seen)")
+	unseenFlag := fs.Bool("unread", false, "mark the message unread (remove \\Seen)")
+	var src SourceFlags
+	src.Bind(fs)
+	positional, err := parseArgs(fs, args)
+	if err != nil {
+		return 2
+	}
+	if *shownFlag == *unseenFlag {
+		fmt.Fprintln(stderr, "flag: pass exactly one of --seen or --unread")
+		return 2
+	}
+	if len(positional) < 1 {
+		fmt.Fprintln(stderr, "flag: missing <uid>")
+		return 2
+	}
+	uid, perr := parseUint(positional[0])
+	if perr != nil {
+		fmt.Fprintf(stderr, "flag: invalid uid %q\n", positional[0])
+		return 2
+	}
+
+	sess, code := src.Open(stderr)
+	if sess == nil {
+		return code
+	}
+	defer sess.Close()
+
+	if sess.Client == nil {
+		fmt.Fprintln(stderr, "flag: requires a direct connection; add --direct")
+		return 2
+	}
+	if err := sess.Client.SetSeen(*mailbox, uid, *shownFlag); err != nil {
+		Fail("flag", err)
+		return 1
+	}
+	state := "read"
+	if *unseenFlag {
+		state = "unread"
+	}
+	fmt.Fprintf(stdout, "uid %d marked %s in %s\n", uid, state, *mailbox)
+	return 0
+}

@@ -189,10 +189,54 @@ var _ = (*imapclient.Client)(nil)
 
 // MarkSeen sets the \Seen flag on one message.
 func (cl *Client) MarkSeen(mailbox string, uid uint32) error {
+	return cl.SetSeen(mailbox, uid, true)
+}
+
+// SetSeen adds or removes \Seen on one message.
+//
+// This is the explicit counterpart to FetchMessage, which uses BODY.PEEK[] and
+// therefore never changes flags on its own.
+func (cl *Client) SetSeen(mailbox string, uid uint32, seen bool) error {
+	op := imap.StoreFlagsAdd
+	if !seen {
+		op = imap.StoreFlagsDel
+	}
+	return cl.setFlags(mailbox, uid, op, []imap.Flag{imap.FlagSeen})
+}
+
+// setFlags applies one STORE operation to a single message.
+func (cl *Client) setFlags(mailbox string, uid uint32, op imap.StoreFlagsOp, flags []imap.Flag) error {
+	if mailbox == "" {
+		mailbox = "INBOX"
+	}
+	if uid == 0 {
+		return fmt.Errorf("set flags: uid must be non-zero")
+	}
 	if _, err := cl.Select(mailbox); err != nil {
 		return err
 	}
 	set := imap.UIDSetNum(imap.UID(uid))
-	flags := &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen}}
-	return cl.c.Store(set, flags, nil).Close()
+	storeFlags := &imap.StoreFlags{Op: op, Silent: true, Flags: flags}
+	if err := cl.c.Store(set, storeFlags, nil).Close(); err != nil {
+		return fmt.Errorf("imap store uid %d: %w", uid, maskErr(err, cl.account.Password))
+	}
+	return nil
+}
+
+// UnseenCount returns how many messages in the mailbox lack \Seen.
+//
+// It uses STATUS rather than a full listing so it is cheap enough to call
+// around an operation to prove it had no side effects.
+func (cl *Client) UnseenCount(mailbox string) (uint32, error) {
+	if mailbox == "" {
+		mailbox = "INBOX"
+	}
+	data, err := cl.c.Status(mailbox, &imap.StatusOptions{NumUnseen: true}).Wait()
+	if err != nil {
+		return 0, fmt.Errorf("imap status %q: %w", mailbox, maskErr(err, cl.account.Password))
+	}
+	if data.NumUnseen == nil {
+		return 0, fmt.Errorf("imap status %q: server did not report UNSEEN", mailbox)
+	}
+	return *data.NumUnseen, nil
 }

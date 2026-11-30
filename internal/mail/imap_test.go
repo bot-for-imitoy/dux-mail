@@ -190,6 +190,77 @@ func TestFetchBodyAndAttachments(t *testing.T) {
 	}
 }
 
+// TestUnseenCountReflectsStore checks the STATUS-based counter used to prove
+// that fetching a message has no side effects.
+func TestUnseenCountReflectsStore(t *testing.T) {
+	cl, _ := newTestClient(t)
+
+	before, err := cl.UnseenCount("INBOX")
+	if err != nil {
+		t.Fatalf("unseen count: %v", err)
+	}
+	if before == 0 {
+		t.Fatal("fixture should start with unread messages")
+	}
+
+	list, err := cl.List(ListOptions{Limit: 1})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	uid := list.Messages[0].UID
+
+	if err := cl.SetSeen("INBOX", uid, true); err != nil {
+		t.Fatalf("set seen: %v", err)
+	}
+	after, err := cl.UnseenCount("INBOX")
+	if err != nil {
+		t.Fatalf("unseen count: %v", err)
+	}
+	if after != before-1 {
+		t.Errorf("unseen = %d, want %d", after, before-1)
+	}
+
+	// Clearing the flag must bring the count back.
+	if err := cl.SetSeen("INBOX", uid, false); err != nil {
+		t.Fatalf("clear seen: %v", err)
+	}
+	restored, err := cl.UnseenCount("INBOX")
+	if err != nil {
+		t.Fatalf("unseen count: %v", err)
+	}
+	if restored != before {
+		t.Errorf("unseen = %d, want %d after clearing", restored, before)
+	}
+}
+
+// TestFetchKeepsUnseenCountStable is the exact acceptance check run against
+// the real account: the unseen count must be identical before and after a
+// body fetch.
+func TestFetchKeepsUnseenCountStable(t *testing.T) {
+	cl, _ := newTestClient(t)
+
+	before, err := cl.UnseenCount("INBOX")
+	if err != nil {
+		t.Fatalf("unseen count: %v", err)
+	}
+	list, err := cl.List(ListOptions{Limit: 4})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	for _, m := range list.Messages {
+		if _, err := cl.FetchMessage("INBOX", m.UID); err != nil {
+			t.Fatalf("fetch uid %d: %v", m.UID, err)
+		}
+	}
+	after, err := cl.UnseenCount("INBOX")
+	if err != nil {
+		t.Fatalf("unseen count: %v", err)
+	}
+	if before != after {
+		t.Errorf("unseen count changed by a read: %d -> %d", before, after)
+	}
+}
+
 func TestFetchDoesNotMarkSeen(t *testing.T) {
 	cl, _ := newTestClient(t)
 

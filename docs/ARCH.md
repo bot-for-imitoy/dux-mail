@@ -153,6 +153,57 @@ Shutdown is requested over IPC (`dmail daemon stop`) or by SIGINT/SIGTERM; the
 socket file is removed on exit. A second daemon refuses to start if the socket
 is already answering, and a stale socket left by a crash is replaced.
 
+## Verified against a real account
+
+The read-only IMAP path has been exercised against a live Alibaba enterprise
+mailbox, not just the fake server:
+
+| Check | Result |
+|---|---|
+| `SELECT INBOX` | 109 messages |
+| `FETCH` summary (UID, subject, sender, date, size, flags) | correct, UTF-8 headers decode |
+| `FETCH BODY.PEEK[]` + MIME parse | correct body text, 5.8 KB message |
+| Unread count before/after a body fetch | unchanged |
+| `LIST` mailboxes | real folder tree returned |
+
+**Real-account IMAP verification passed, INBOX with 109 messages.** Outgoing
+SMTP is reachable but is not exercised until phase 4.
+
+Reproduce it with the credentials you already have — never paste a password
+into a command line or into a file that is tracked by git:
+
+```sh
+set -a; . ~/.config/dux-mail/imap-test.env; set +a
+export DUXMAIL_EMAIL="$DUXMAIL_TEST_EMAIL"
+export DUXMAIL_PASSWORD="$DUXMAIL_TEST_PASSWORD"
+export DUXMAIL_IMAP_HOST="$DUXMAIL_TEST_IMAP_HOST"
+export DUXMAIL_IMAP_PORT="$DUXMAIL_TEST_IMAP_PORT"
+
+dmail cli inbox --limit 3 --real      # 109 messages total
+dmail cli unseen --real               # cheap STATUS-based unread count
+dmail cli message <uid> --real        # body, flags untouched
+```
+
+### Proving a read has no side effects
+
+An all-read mailbox makes a before/after comparison meaningless (0 unread
+before and after proves nothing). The check therefore toggles one message and
+observes the counter change in both directions:
+
+```console
+$ dmail cli unseen --real                        # 0 unread
+$ dmail cli flag 150 --unread --real             # make one message unread
+$ dmail cli unseen --real                        # 1 unread
+$ dmail cli message 150 --real                   # read the body (BODY.PEEK)
+$ dmail cli unseen --real                        # 1 unread  <- unchanged
+$ dmail cli flag 150 --seen --real               # restore
+$ dmail cli unseen --real                        # 0 unread
+```
+
+`dmail cli message` never modifies flags. Marking read is a separate, explicit
+`dmail cli flag <uid> --seen`. `UnseenCount` uses `STATUS` rather than a full
+listing, so the probe itself is cheap and side-effect free.
+
 ## Reading messages without side effects
 
 `FetchMessage` uses `BODY.PEEK[]`, so opening a message does not set `\Seen`.
