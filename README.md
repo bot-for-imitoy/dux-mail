@@ -102,7 +102,7 @@ requests and responses, structured error codes, per-method examples — is in
 Sending is guarded by an allowlist and requires explicit confirmation.
 
 ```console
-$ ./bin/dmail cli send --to you@example.com --subject "hello" --body "hi" --dry-run --yes
+$ ./bin/dmail cli send --to you@example.com --subject "hello" --body "hi" --dry-run
 About to send:
   from:        you@example.com
   to:          you@example.com
@@ -121,10 +121,13 @@ Subject: hello
 * **Allowlist.** Only `bot@imitoy.top` by default. Any other recipient is
   refused with an error naming the address. Override with
   `DUXMAIL_SEND_ALLOWLIST=a@x,b@y`; set it empty to disable sending entirely.
-* **`--yes`.** Without it, `send` prints the summary and refuses. Nothing is
-  transmitted.
 * **`--dry-run`.** Prints the exact bytes that would be sent, without opening
-  an SMTP connection. Works without `--yes`.
+  an SMTP connection. It needs **no** confirmation: previewing is a safe
+  action, and requiring `--yes` to see the message would train people to type
+  `--yes` reflexively.
+* **`--yes`.** Required only for real delivery. Without it (and without
+  `--dry-run`), `send` prints the summary and refuses with exit code 5;
+  nothing is transmitted.
 * **Attachments.** `--attach file1.pdf --attach file2.png` (repeatable, comma
   separated). Bodies may also come from `--body-file`, or `-` for stdin.
 

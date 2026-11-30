@@ -232,3 +232,72 @@ func TestHumanBytes(t *testing.T) {
 // so the file compiles standalone.
 var _ = flag.ErrHelp
 var _ io.Writer
+
+// TestDryRunAlonePreviews is the regression test for a real inconsistency: the
+// CLI used to require --yes even for --dry-run, so previewing was impossible
+// without asking to send. A dry run is a safe action and must stand alone.
+func TestDryRunAlonePreviews(t *testing.T) {
+	clearAllowlistEnv(t)
+	t.Setenv("DUXMAIL_SEND_ALLOWLIST", "bot@imitoy.top")
+	t.Setenv("DUXMAIL_EMAIL", "bot@imitoy.top")
+	t.Setenv("DUXMAIL_PASSWORD", "unused-in-dry-run")
+	// A dead SMTP endpoint proves no connection is attempted.
+	t.Setenv("DUXMAIL_SMTP_HOST", "127.0.0.1")
+	t.Setenv("DUXMAIL_SMTP_PORT", "1")
+
+	var stdout, stderr strings.Builder
+	code := runSend([]string{
+		"--to", "bot@imitoy.top",
+		"--subject", "[dmail test] preview only",
+		"--body", "预览正文，绝不发送。",
+		"--dry-run",
+	}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("dry run alone must succeed; exit %d, stderr %q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "--yes") {
+		t.Errorf("dry run alone must not demand --yes: %q", stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"Subject:", "To:", "Content-Type:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("preview missing %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "nothing was sent") {
+		t.Errorf("preview must say nothing was sent:\n%s", out)
+	}
+	// The real subject must survive RFC 2047 encoding in the printed message.
+	if !strings.Contains(out, "preview only") {
+		t.Errorf("preview does not contain the subject text:\n%s", out)
+	}
+}
+
+// TestSendWithoutYesRefuses pins the other half: without --yes *and* without
+// --dry-run, nothing is transmitted.
+func TestSendWithoutYesRefuses(t *testing.T) {
+	clearAllowlistEnv(t)
+	t.Setenv("DUXMAIL_SEND_ALLOWLIST", "bot@imitoy.top")
+	t.Setenv("DUXMAIL_EMAIL", "bot@imitoy.top")
+	t.Setenv("DUXMAIL_PASSWORD", "unused")
+	t.Setenv("DUXMAIL_SMTP_HOST", "127.0.0.1")
+	t.Setenv("DUXMAIL_SMTP_PORT", "1")
+
+	var stdout, stderr strings.Builder
+	code := runSend([]string{
+		"--to", "bot@imitoy.top",
+		"--subject", "must not go out",
+		"--body", "body",
+	}, &stdout, &stderr)
+
+	if code != 5 {
+		t.Fatalf("exit = %d, want 5", code)
+	}
+	if !strings.Contains(stderr.String(), "--yes") {
+		t.Errorf("refusal should mention --yes: %q", stderr.String())
+	}
+	if strings.Contains(stdout.String(), "Content-Type:") {
+		t.Error("a refused send must not print the rendered message")
+	}
+}

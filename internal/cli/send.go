@@ -118,15 +118,20 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// --- rule 2: confirmation --------------------------------------------
+	// Confirmation is required for delivery, not for previewing. A dry run is
+	// itself a safe action, so demanding --yes to see the message would train
+	// people to add --yes reflexively — exactly the habit this guard exists to
+	// prevent.
 	summary, serr := sender.Summarise(out)
 	if serr != nil {
 		Fail("send", serr)
 		return 1
 	}
 	printSendSummary(stdout, summary)
-	if !*yes {
+	if !*yes && !*dryRun {
 		fmt.Fprintln(stderr, "\nsend: refusing to send without confirmation")
 		fmt.Fprintln(stderr, "send: review the summary above, then re-run with --yes")
+		fmt.Fprintln(stderr, "send: add --dry-run to preview the message without sending it")
 		return 5
 	}
 

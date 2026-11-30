@@ -245,7 +245,7 @@ Top-level equivalents (same behaviour, shorter):
 Sending safety:
   Recipients must be on the allowlist (default: bot@imitoy.top only; override
   with DUXMAIL_SEND_ALLOWLIST=a@x,b@y, or set it empty to disable sending).
-  --dry-run prints the exact message without sending it.
+  --dry-run prints the exact message and sends nothing; it needs no --yes.
   A real send requires --yes; without it dmail refuses after showing a summary.
 
 Mail source:

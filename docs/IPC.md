@@ -326,7 +326,12 @@ Attachments are given as absolute paths on the daemon host:
 ```
 
 A dry run may be performed without confirmation — that is the point of a
-preview — but it can never deliver.
+preview — but it can never deliver. `confirmed` is only meaningful when
+`dry_run` is false; the daemon requires it exactly then.
+
+The CLI follows the same rule: `dmail cli send --dry-run` previews with exit 0
+and no `--yes`, while a real send without `--yes` exits 5 and transmits
+nothing.
 
 ### `shutdown`
 

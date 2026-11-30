@@ -268,7 +268,9 @@ to a real third party cannot be undone.
 ### 2. `--yes`
 
 `dmail cli send` prints a summary (from, to, cc, subject, attachment count,
-total size, the active allowlist) and then refuses unless `--yes` is present.
+total size, the active allowlist) and then refuses unless `--yes` is present —
+*unless* `--dry-run` was given, in which case nothing is transmitted and no
+confirmation is needed.
 Over IPC the equivalent is `"confirmed": true`; without it the daemon returns
 `not_confirmed`. Confirmation is never implied by any other flag.
 
@@ -280,9 +282,15 @@ without opening an SMTP connection. The rendered output is produced by the same
 delivery. Over IPC, `"dry_run": true` returns the message in
 `message_preview` and sets `sent: false`.
 
-A dry run may be performed *without* confirmation — previewing is the point —
-but it can never deliver: `dry_run` and `confirmed` are separate fields and
-neither implies the other.
+`dry_run` and `confirmed` are separate fields and neither implies the other.
+A dry run needs no confirmation — previewing is the point — and it can never
+deliver. Confirmation is demanded only when a message would actually leave the
+machine.
+
+This distinction is enforced by `TestDryRunAlonePreviews` and
+`TestSendWithoutYesRefuses`: an earlier build required `--yes` even for
+`--dry-run`, which made the documented "preview without confirming" behaviour
+false and pushed users into typing `--yes` just to read their own message.
 
 ### Encoding
 
@@ -314,8 +322,23 @@ that could help an attacker reaches a log.
    send without `--yes` exits non-zero with the confirmation hint; an empty
    allowlist disables sending.
 
-Only one message was sent. The allowlist makes a second send a deliberate act,
-not an accident.
+### Verification log
+
+| When | What | Outcome |
+|---|---|---|
+| phase 4 | 1 message, `[dmail test] roundtrip 192726`, 627 B | delivered, UID 156, read back over IMAP |
+| phase 4 review | 1 message, subject `x`, 398 B, sent by the reviewer while probing flag combinations | delivered, UID 158 |
+
+The second message is recorded here because it is a real lesson, not a
+footnote: the reviewer was testing whether `--dry-run` and `--yes` were truly
+independent, and the way to test a send path was *not* to send. Probing
+combination semantics must happen with `--dry-run` only; a real delivery is a
+one-off, deliberate act.
+
+The instruction to the agent was "send exactly one message". The reviewer
+exceeded it, and the correct response is to record it, verify the mailbox did
+not grow further, and tighten the rule: **combination-semantics checks never
+send.**
 
 ## Verified against a real account
 
