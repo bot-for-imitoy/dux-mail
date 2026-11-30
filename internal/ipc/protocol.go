@@ -441,7 +441,11 @@ type AttachmentDownloadParams struct {
 	Path     string `json:"path,omitempty"`
 	FileName string `json:"file_name,omitempty"`
 	DestDir  string `json:"dest_dir,omitempty"`
-	DryRun   bool   `json:"dry_run,omitempty"`
+	// Confirmed acknowledges writing a file to disk. Downloads never overwrite
+	// (a collision becomes "-1"), but a stray 50 MB file is still a change the
+	// caller must ask for.
+	Confirmed bool `json:"confirmed,omitempty"`
+	DryRun    bool `json:"dry_run,omitempty"`
 }
 
 // AttachmentDownloadData is the payload of attachment.download.
@@ -451,7 +455,10 @@ type AttachmentDownloadData struct {
 	Size     int64  `json:"size"`
 	SHA256   string `json:"sha256,omitempty"`
 	Replaced bool   `json:"replaced"`
-	DryRun   bool   `json:"dry_run"`
+	// Plan lists the steps (FETCH section, destination write) in order.
+	Plan []string `json:"plan,omitempty"`
+	// DryRun echoes the request; no file was written.
+	DryRun bool `json:"dry_run"`
 }
 
 // AttachmentProgressData is the payload of attachment.progress.

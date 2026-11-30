@@ -214,6 +214,50 @@ func runIPCChecks(res *SelfTestResult, keepSocket bool) {
 		}
 	}
 
+	// Attachment download: find a part, preview it, then fetch it for real and
+	// compare size + hash with what the server says it sent.
+	var attUID, attPart uint32
+	for _, m := range listing.Messages {
+		var msg mail.Message
+		if _, err := client.Call(ipc.MethodMessage, ipc.MessageParams{UID: m.UID}, &msg); err != nil {
+			continue
+		}
+		if len(msg.Attach) > 0 {
+			attUID, attPart = m.UID, uint32(msg.Attach[0].Part)
+			break
+		}
+	}
+	if attUID == 0 {
+		res.fail("ipc: attachment", fmt.Errorf("fixture has no attachment"))
+	} else {
+		dest := filepath.Join(dir, "attachments")
+		var dry ipc.AttachmentDownloadData
+		if _, err := client.Call(ipc.MethodAttachmentDownload, ipc.AttachmentDownloadParams{
+			MessageUID: attUID, PartID: attPart, DestDir: dest, DryRun: true,
+		}, &dry); err != nil {
+			res.fail("ipc: attachment dry-run", errors.New(oneLine(err.Error())))
+		} else if !strings.HasPrefix(dry.Path, dest) || len(dry.Plan) == 0 {
+			res.fail("ipc: attachment dry-run", fmt.Errorf("path=%q plan=%v", dry.Path, dry.Plan))
+		} else {
+			res.ok("ipc: attachment dry-run", fmt.Sprintf("%s (%s)", dry.Name, dry.Path))
+		}
+
+		var got ipc.AttachmentDownloadData
+		if _, err := client.Call(ipc.MethodAttachmentDownload, ipc.AttachmentDownloadParams{
+			MessageUID: attUID, PartID: attPart, DestDir: dest, Confirmed: true,
+		}, &got); err != nil {
+			res.fail("ipc: attachment download", errors.New(oneLine(err.Error())))
+		} else if info, err := os.Stat(got.Path); err != nil || info.Size() != got.Size || got.SHA256 == "" {
+			res.fail("ipc: attachment download",
+				fmt.Errorf("path=%q stat=%v size=%d sha=%q", got.Path, err, got.Size, got.SHA256))
+		} else if !strings.HasPrefix(got.Path, dest) {
+			res.fail("ipc: attachment download", fmt.Errorf("%q escaped %q", got.Path, dest))
+		} else {
+			res.ok("ipc: attachment download",
+				fmt.Sprintf("%s, %d bytes, sha256 %s…", got.Name, got.Size, got.SHA256[:12]))
+		}
+	}
+
 	// Unknown method must produce a structured error, not a dropped connection.
 	_, err = client.Call("does-not-exist", nil)
 	var remote *ipc.RemoteError

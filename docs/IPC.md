@@ -392,6 +392,48 @@ Guarantees the daemon enforces:
 `draft.saved` is emitted to clients that subscribed; its payload mirrors
 `uid`/`uid_validity`/`message_id`/`mailbox`.
 
+### `attachment.download`
+
+Stream one MIME part to disk. Read-only towards the mailbox (`BODY.PEEK`), but
+it writes a file, so it takes `confirmed` like every other change.
+
+```json
+{"v": 1, "id": "9", "method": "attachment.download", "params": {
+  "account": "", "mailbox": "INBOX",
+  "message_uid": 2, "part_id": 2,
+  "dest_dir": "/home/me/Downloads/dux-mail",
+  "file_name": "", "path": "",
+  "confirmed": true, "dry_run": false
+}}
+```
+
+```json
+{"v": 1, "id": "9", "ok": true, "data": {
+  "path": "/home/me/Downloads/dux-mail/1d3c97c8f3a853ff/report.pdf",
+  "name": "report.pdf", "size": 19,
+  "sha256": "840a4b1dbee6…",
+  "replaced": false, "dry_run": false,
+  "plan": ["UID FETCH 2 BODY.PEEK[2] (application/pdf, base64)",
+           "WRITE 0600 -> /home/me/Downloads/dux-mail/1d3c97c8f3a853ff/report.pdf",
+           "RENAME temporary file into place only after a complete stream"]
+}}
+```
+
+Path safety, enforced server-side and independently tested:
+
+| Rule | Behaviour |
+|---|---|
+| Name sanitising | NFKC, then `/`, `\`, `:`, NUL and control characters become `_`; `..` collapses; dots/spaces trimmed; truncated to 200 bytes; unusable names become `attachment-<part>.<ext>`. |
+| Destination | `<dest_dir>/<sha256(Message-ID)[:16]>/<name>`, `filepath.Clean`ed and checked to remain inside `dest_dir`; a symlinked per-message directory is refused. |
+| Creation | `O_CREAT|O_EXCL|O_NOFOLLOW`, mode `0600`; directories `0700`; a taken name (including a symlink) becomes `-1`, `-2`, … — **never** overwritten. |
+| Publication | Bytes go to a temporary file in the same directory and are `rename`d into place only when complete and synced. |
+| Size | `maxAttachmentBytes` (50 MiB) is enforced while streaming; exceeding it aborts, returns `too_large`, and removes the temporary file. |
+
+`--dry-run` (no `confirmed` needed) returns the `plan` and the exact target
+`path` without creating anything. `attachment.progress` fires once per percent
+step (bytes received/total), and `attachment.done` carries the final path, size
+and SHA-256.
+
 ### `send`
 
 Send a message through SMTP.

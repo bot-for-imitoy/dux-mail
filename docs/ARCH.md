@@ -252,6 +252,43 @@ Message-ID.
 dry run needs none and returns both the command plan and the rendered message,
 so `dmail draft save --dry-run` is a real preview rather than a summary.
 
+## Attachment download (phase 5)
+
+An attachment arrives with a name chosen by whoever sent it, so every step
+treats it as hostile input.
+
+**The name is data, never a path.** `attach.SanitizeName` applies NFKC, replaces
+separators/NUL/control characters, collapses `..`, trims dots and spaces, and
+truncates on a rune boundary to 200 bytes; a name that cannot be salvaged
+becomes `attachment-<part>.<ext>`. `..` cannot survive the pipeline, and the
+result is always a single path component.
+
+**The destination is verified twice.** Files land in
+`<dest>/<sha256(Message-ID)[:16]>/<name>`. The per-message directory is created
+`0700` and then resolved with `EvalSymlinks`: if the destination or that
+directory resolves outside the requested root (a symlinked directory), the
+download is refused instead of followed. The final path is `Clean`ed and
+checked against the root once more. The hash keeps two different messages with
+the same file name apart, which is why a per-message directory is used rather
+than a flat one.
+
+**Nothing is ever overwritten.** Names are claimed with
+`O_CREAT|O_EXCL|O_NOFOLLOW` at `0600`, so an existing file or symlink counts as
+taken and the download becomes `name-1.ext`. `commit` writes to a temporary file
+in the same directory, `fsync`s it, and `rename`s it into place; there is no
+window in which a half-written file appears under the final name, and `rename`
+replaces a directory entry rather than following a symlink planted at it.
+
+**Bounded and cancellable.** The stream is decoded (base64/quoted-printable) as
+it arrives and counted; exceeding the 50 MiB cap aborts mid-transfer, returns
+`too_large`, and removes both the temporary file and the reserved name. An
+aborted or failed download leaves the directory as it was.
+
+**Observable progress.** Events are throttled to one percent step, so a UI can
+show a bar without the socket carrying a message per 32 KiB. The final
+`attachment.done` carries the path, size and SHA-256, which is what lets a
+caller verify the file independently — the selftest does exactly that.
+
 ## The QML interface
 
 `dmail ui` renders the window. It is a thin QML layer over a JSON snapshot that

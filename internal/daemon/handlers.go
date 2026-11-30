@@ -43,6 +43,8 @@ func (d *Daemon) Handle(req *ipc.Request) (any, *ipc.Error) {
 		// Reached when a client calls through Handle directly (no subscription
 		// support); the save still works, it just cannot emit draft.saved.
 		return d.handleDraftSave(req, func(string, any) {})
+	case ipc.MethodAttachmentDownload:
+		return d.handleAttachmentDownload(req, func(string, any) {})
 	case ipc.MethodSend:
 		return d.handleSend(req)
 	case ipc.MethodShutdown:
@@ -66,6 +68,8 @@ func (d *Daemon) HandleStream(req *ipc.Request, emit ipc.EventEmitter) (any, *ip
 	switch req.Method {
 	case ipc.MethodDraftSave:
 		return d.handleDraftSave(req, emit)
+	case ipc.MethodAttachmentDownload:
+		return d.handleAttachmentDownload(req, emit)
 	default:
 		return d.Handle(req)
 	}

@@ -205,6 +205,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return RunSend(args[1:], stdout, stderr)
 	case "draft":
 		return RunDraft(args[1:], stdout, stderr)
+	case "attachment":
+		return RunAttachment(args[1:], stdout, stderr)
 	case "accounts":
 		return RunAccounts(args[1:], stdout, stderr)
 	case "message", "show":
@@ -247,6 +249,8 @@ Usage:
                       [--dry-run] [--yes]   send mail (allowlisted only)
   dmail cli draft save [--to A] [--subject S] [--body TEXT]
                       [--dry-run] [--yes]   store via IMAP APPEND (no SMTP)
+  dmail cli attachment download --uid N --part N [--dest DIR]
+                      [--dry-run] [--yes]   stream a MIME part to disk
   dmail cli accounts  [list] [--json]
   dmail cli accounts  set-password <email> --stdin
   dmail cli help

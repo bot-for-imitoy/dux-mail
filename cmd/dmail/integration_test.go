@@ -800,3 +800,127 @@ func TestCLIDraftSaveRejectsEmptyDraft(t *testing.T) {
 		t.Errorf("empty draft exit = %d, want 2", code)
 	}
 }
+
+// attachmentTarget finds the fixture's attachment through the public CLI.
+func attachmentTarget(t *testing.T) (uid, part string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := runWith([]string{"cli", "inbox", "--json", "--limit", "20"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("inbox --json exit = %d, stderr = %s", code, stderr.String())
+	}
+	var listing struct {
+		Messages []struct {
+			UID            uint32 `json:"uid"`
+			HasAttachments bool   `json:"has_attachments"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &listing); err != nil {
+		t.Fatalf("inbox JSON: %v", err)
+	}
+	for _, m := range listing.Messages {
+		if !m.HasAttachments {
+			continue
+		}
+		var msgOut, msgErr bytes.Buffer
+		if code := runWith([]string{"cli", "message", fmt.Sprint(m.UID), "--json"}, &msgOut, &msgErr); code != 0 {
+			t.Fatalf("message --json exit = %d, stderr = %s", code, msgErr.String())
+		}
+		var msg struct {
+			Attachments []struct {
+				Part int `json:"part"`
+			} `json:"attachments"`
+		}
+		if err := json.Unmarshal(msgOut.Bytes(), &msg); err != nil {
+			t.Fatalf("message JSON: %v", err)
+		}
+		if len(msg.Attachments) == 0 {
+			continue
+		}
+		return fmt.Sprint(m.UID), fmt.Sprint(msg.Attachments[0].Part)
+	}
+	t.Fatal("fixture has no message with an attachment")
+	return "", ""
+}
+
+// TestCLIAttachmentDownloadLifecycle covers S5.3 through the entry point:
+// dry-run previews, --yes is required, the file lands inside --dest with the
+// right content hash, and a repeated download does not overwrite.
+func TestCLIAttachmentDownloadLifecycle(t *testing.T) {
+	e := setup(t)
+	e.startDaemon(t)
+	uid, part := attachmentTarget(t)
+	dest := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+
+	// Dry run: plan + path, nothing written.
+	if code := runWith([]string{"attachment", "download", "--uid", uid, "--part", part,
+		"--dest", dest, "--dry-run"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("dry run exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"BODY.PEEK", "would write", dest} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry-run output missing %q:\n%s", want, out)
+		}
+	}
+	entries, _ := os.ReadDir(dest)
+	if len(entries) != 0 {
+		t.Fatalf("dry run wrote %d entries", len(entries))
+	}
+
+	// Without --yes: refused.
+	msg := captureStderr(t, func() {
+		if code := runWith([]string{"attachment", "download", "--uid", uid, "--part", part,
+			"--dest", dest}, io.Discard, io.Discard); code != 1 {
+			t.Errorf("unconfirmed exit = %d, want 1", code)
+		}
+	})
+	if !strings.Contains(msg, "confirm") {
+		t.Errorf("refusal should mention confirmation: %q", msg)
+	}
+	entries, _ = os.ReadDir(dest)
+	if len(entries) != 0 {
+		t.Fatalf("refused download wrote %d entries", len(entries))
+	}
+
+	// With --yes: one file, right size and hash.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"attachment", "download", "--uid", uid, "--part", part,
+		"--dest", dest, "--yes"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("download exit = %d, stderr = %s", code, stderr.String())
+	}
+	out = stdout.String()
+	if !strings.Contains(out, "report.pdf") || !strings.Contains(out, "sha256:") {
+		t.Errorf("download output = %q", out)
+	}
+	if !strings.Contains(out, "progress") {
+		t.Errorf("download should report progress events:\n%s", out)
+	}
+	var files []string
+	_ = filepath.Walk(dest, func(path string, info os.FileInfo, err error) error {
+		if err == nil && info != nil && !info.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if len(files) != 1 {
+		t.Fatalf("wrote %d files, want 1: %v", len(files), files)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil || len(data) != 19 {
+		t.Fatalf("downloaded file: %d bytes (%v), want 19", len(data), err)
+	}
+
+	// Second download must not overwrite the first.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"attachment", "download", "--uid", uid, "--part", part,
+		"--dest", dest, "--yes"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("second download exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "report-1.pdf") {
+		t.Errorf("second download should use a suffixed name:\n%s", stdout.String())
+	}
+}

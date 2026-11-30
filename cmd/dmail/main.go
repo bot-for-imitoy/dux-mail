@@ -44,6 +44,9 @@ func runWith(args []string, stdout, stderr io.Writer) int {
 	case "draft":
 		// Top-level form: `dmail draft save ...`.
 		return cli.RunDraft(args[1:], stdout, stderr)
+	case "attachment":
+		// Top-level form: `dmail attachment download ...`.
+		return cli.RunAttachment(args[1:], stdout, stderr)
 	case "status":
 		// Top-level form: `dmail status` (the `cli status` spelling also works).
 		return cli.RunStatus(args[1:], stdout, stderr)
@@ -74,6 +77,7 @@ Usage:
   dmail accounts [list] | set-password <email> --stdin
   dmail cli <command>   headless mail access (inbox, message, folders)
   dmail draft save ...  store a draft via IMAP APPEND (never SMTP)
+  dmail attachment download ...  stream an attachment to disk
   dmail selftest        end-to-end check against the built-in fake server
   dmail daemon          IMAP/SMTP daemon with Unix-socket IPC
                         (status | stop | --background)

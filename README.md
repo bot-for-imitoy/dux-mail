@@ -236,6 +236,8 @@ dmail cli send      --to ADDR --subject S --body TEXT [--attach F]
                     [--dry-run] [--yes]          send (allowlisted only)
 dmail draft save    --subject S --body TEXT [--to ADDR] [--uid N]
                     [--dry-run] [--yes]          draft via IMAP APPEND
+dmail attachment download --uid N --part N [--dest DIR]
+                    [--dry-run] [--yes]          stream a MIME part to disk
 dmail accounts      set-password <email> --stdin
 dmail daemon        [--background] [--socket PATH] [--config PATH]
 dmail daemon status | stop
@@ -246,6 +248,13 @@ dmail version
 Mail source resolution: `--demo` → `--direct` → running daemon → direct
 connection → fake server. `--real` makes every failure fatal and prints the
 full provider hint.
+
+Attachments land in `<dest>/<message-id-hash>/<sanitised name>`. Names are
+sanitised (no separators, no `..`, 200-byte cap), files are written with
+`O_EXCL|O_NOFOLLOW` at `0600` via a temporary file and an atomic rename, and an
+existing file or symlink is never replaced — a `-1` suffix is used instead.
+The 50 MiB cap aborts and cleans up. `--dry-run` prints the plan and target
+path; `--yes` is required to write.
 
 Saving a draft (`dmail draft save`) never uses SMTP: it APPENDs the message to
 the drafts mailbox with exactly the `\Draft` flag (never `\Seen`), appends the

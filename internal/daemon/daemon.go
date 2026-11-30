@@ -42,7 +42,9 @@ type Daemon struct {
 	// stateful per connection, so two concurrent RENAMEs on one session would
 	// interleave their responses; the daemon serialises them instead.
 	folderBusy map[string]string
-	closed     bool
+	// maxAttachment bounds one downloaded attachment; 0 means the default.
+	maxAttachment int64
+	closed        bool
 
 	stopPoll   chan struct{}
 	shutdownCh chan struct{}
