@@ -32,12 +32,49 @@ const (
 	MethodShutdown = "shutdown"
 	// MethodSend sends a message through SMTP.
 	MethodSend = "send"
+
+	// --- phase 5 increment (additive; no existing field changed) ---------
+
+	// MethodFoldersList lists mailboxes with RFC 6154 special-use flags.
+	MethodFoldersList = "folders.list"
+	// MethodFoldersCreate creates a mailbox.
+	MethodFoldersCreate = "folders.create"
+	// MethodFoldersRename renames a mailbox.
+	MethodFoldersRename = "folders.rename"
+	// MethodFoldersDelete deletes a mailbox.
+	MethodFoldersDelete = "folders.delete"
+	// MethodDraftSave stores a message in the drafts mailbox via APPEND.
+	MethodDraftSave = "draft.save"
+	// MethodAttachmentDownload streams one MIME part to disk.
+	MethodAttachmentDownload = "attachment.download"
 )
+
+// Event names emitted by the daemon.
+//
+// Events are server-to-client lines that are not responses: they carry no "id"
+// but an "event" field. A client opts in per request with "subscribe"; a client
+// that does not subscribe never sees one, so the protocol stays
+// request/response for existing callers.
+const (
+	// EventAttachmentProgress reports download progress.
+	EventAttachmentProgress = "attachment.progress"
+	// EventAttachmentDone reports a completed download.
+	EventAttachmentDone = "attachment.done"
+	// EventDraftSaved reports a stored draft.
+	EventDraftSaved = "draft.saved"
+)
+
+// EventNames lists every event a client may subscribe to.
+var EventNames = []string{
+	EventAttachmentProgress, EventAttachmentDone, EventDraftSaved,
+}
 
 // MethodNames lists every supported method, in documentation order.
 var MethodNames = []string{
 	MethodPing, MethodStatus, MethodList, MethodMessage, MethodMailboxes,
 	MethodSend, MethodShutdown,
+	MethodFoldersList, MethodFoldersCreate, MethodFoldersRename, MethodFoldersDelete,
+	MethodDraftSave, MethodAttachmentDownload,
 }
 
 // Error codes returned in Error.Code.
@@ -67,6 +104,13 @@ const (
 	CodeSendForbidden = "send_forbidden"
 	// CodeInternal means an unexpected daemon failure.
 	CodeInternal = "internal_error"
+	// CodeNotImplemented means the method is reserved but not yet wired up.
+	CodeNotImplemented = "not_implemented"
+	// CodeConflict means the operation is refused by policy: renaming or
+	// deleting INBOX, deleting a non-empty mailbox without confirmation.
+	CodeConflict = "conflict"
+	// CodeTooLarge means an attachment exceeds the configured size limit.
+	CodeTooLarge = "too_large"
 )
 
 // Request is one client request line.
@@ -80,6 +124,20 @@ type Request struct {
 	Method string `json:"method"`
 	// Params is method-specific. It is decoded again by the handler.
 	Params json.RawMessage `json:"params,omitempty"`
+	// Subscribe opts this connection into the named events for the duration of
+	// the call. Unknown names are ignored rather than rejected, so a newer
+	// client can subscribe to events an older daemon does not emit.
+	Subscribe []string `json:"subscribe,omitempty"`
+}
+
+// Event is an unsolicited server-to-client line.
+//
+// It carries "event" instead of "id" and "ok", which is what lets a client
+// tell it apart from a response without looking at the payload.
+type Event struct {
+	V     int             `json:"v"`
+	Event string          `json:"event"`
+	Data  json.RawMessage `json:"data,omitempty"`
 }
 
 // Error is the structured failure carried by a Response.
@@ -227,4 +285,172 @@ func validateVersion(v int) *Error {
 		Message: fmt.Sprintf("client speaks v%d but this daemon requires v%d", v, Version),
 		Hint:    "upgrade the client",
 	}
+}
+
+// --- phase 5 payloads -----------------------------------------------------
+
+// FolderInfo describes one mailbox.
+type FolderInfo struct {
+	Name      string `json:"name"`
+	Delimiter string `json:"delimiter,omitempty"`
+	// Attributes are the raw LIST attributes, e.g. "\\HasNoChildren".
+	Attributes []string `json:"attributes,omitempty"`
+	// SpecialUse is the RFC 6154 role, if the server advertised one:
+	// "drafts", "sent", "trash", "junk", "archive", "all" or "".
+	SpecialUse  string `json:"special_use,omitempty"`
+	UIDValidity uint32 `json:"uid_validity,omitempty"`
+	Messages    uint32 `json:"messages"`
+	Unseen      uint32 `json:"unseen"`
+	// Source records how the special-use role was determined: "server" for
+	// RFC 6154, "name" for a localised-name fallback, "" for none.
+	Source string `json:"special_use_source,omitempty"`
+}
+
+// SpecialUseNames maps the roles dux-mail cares about to folder names.
+type SpecialUseNames struct {
+	Drafts  string `json:"drafts,omitempty"`
+	Sent    string `json:"sent,omitempty"`
+	Trash   string `json:"trash,omitempty"`
+	Junk    string `json:"junk,omitempty"`
+	Archive string `json:"archive,omitempty"`
+}
+
+// FoldersListData is the payload of folders.list.
+type FoldersListData struct {
+	Account string          `json:"account"`
+	Folders []FolderInfo    `json:"folders"`
+	Special SpecialUseNames `json:"special"`
+	// Cached is true when the answer came from the local cache because the
+	// server could not be reached.
+	Cached bool `json:"cached,omitempty"`
+}
+
+// FoldersListParams selects the account.
+type FoldersListParams struct {
+	Account string `json:"account,omitempty"`
+	// Refresh forces a LIST even when a cached answer exists.
+	Refresh bool `json:"refresh,omitempty"`
+}
+
+// FoldersCreateParams creates a mailbox.
+type FoldersCreateParams struct {
+	Account string `json:"account,omitempty"`
+	Name    string `json:"name"`
+}
+
+// FoldersRenameParams renames a mailbox.
+//
+// Confirmed is required when the operation could lose local state; renaming
+// INBOX is refused outright regardless.
+type FoldersRenameParams struct {
+	Account   string `json:"account,omitempty"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Confirmed bool   `json:"confirmed"`
+}
+
+// FoldersDeleteParams deletes a mailbox.
+type FoldersDeleteParams struct {
+	Account   string `json:"account,omitempty"`
+	Name      string `json:"name"`
+	Confirmed bool   `json:"confirmed"`
+}
+
+// FolderMutationData is the payload of create/rename/delete.
+type FolderMutationData struct {
+	Account string `json:"account"`
+	Name    string `json:"name"`
+	// OldName is set by rename.
+	OldName string `json:"old_name,omitempty"`
+	// UIDValidityBefore and After expose the rename hazard: IMAP renames are
+	// not atomic, and a changed UIDVALIDITY invalidates local UID caches.
+	UIDValidityBefore uint32 `json:"uid_validity_before,omitempty"`
+	UIDValidityAfter  uint32 `json:"uid_validity_after,omitempty"`
+	// CacheInvalidated reports whether the local message cache was dropped.
+	CacheInvalidated bool `json:"cache_invalidated"`
+	// DryRun echoes the request; nothing was changed.
+	DryRun bool `json:"dry_run"`
+}
+
+// DraftSaveParams stores a draft. Saving never sends: it uses APPEND, not SMTP.
+type DraftSaveParams struct {
+	Account string `json:"account,omitempty"`
+	Mailbox string `json:"mailbox,omitempty"`
+	// UID replaces an existing draft when non-zero.
+	UID       uint32   `json:"uid,omitempty"`
+	To        []string `json:"to,omitempty"`
+	CC        []string `json:"cc,omitempty"`
+	BCC       []string `json:"bcc,omitempty"`
+	Subject   string   `json:"subject,omitempty"`
+	Body      string   `json:"body,omitempty"`
+	InReplyTo string   `json:"in_reply_to,omitempty"`
+	// MessageID pins the identity of the draft for idempotent replacement on
+	// servers without UIDPLUS.
+	MessageID string `json:"message_id,omitempty"`
+	DryRun    bool   `json:"dry_run,omitempty"`
+}
+
+// DraftSaveData is the payload of draft.save.
+type DraftSaveData struct {
+	Account     string `json:"account"`
+	Mailbox     string `json:"mailbox"`
+	UID         uint32 `json:"uid"`
+	UIDValidity uint32 `json:"uid_validity"`
+	MessageID   string `json:"message_id"`
+	// Replaced is true when an older draft was removed after the new one was
+	// stored safely.
+	Replaced bool `json:"replaced"`
+	DryRun   bool `json:"dry_run"`
+}
+
+// AttachmentDownloadParams fetches one MIME part to disk.
+type AttachmentDownloadParams struct {
+	Account    string `json:"account,omitempty"`
+	Mailbox    string `json:"mailbox,omitempty"`
+	MessageUID uint32 `json:"message_uid"`
+	// PartID identifies the part: 1-based MIME part number, as reported by
+	// Message.Attach[i].Part.
+	PartID uint32 `json:"part_id"`
+	// Path is the requested output path. When empty, FileName is used inside
+	// DestDir. The daemon still sanitises and confines it.
+	Path     string `json:"path,omitempty"`
+	FileName string `json:"file_name,omitempty"`
+	DestDir  string `json:"dest_dir,omitempty"`
+	DryRun   bool   `json:"dry_run,omitempty"`
+}
+
+// AttachmentDownloadData is the payload of attachment.download.
+type AttachmentDownloadData struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256,omitempty"`
+	Replaced bool   `json:"replaced"`
+	DryRun   bool   `json:"dry_run"`
+}
+
+// AttachmentProgressData is the payload of attachment.progress.
+type AttachmentProgressData struct {
+	MessageUID uint32 `json:"message_uid"`
+	PartID     uint32 `json:"part_id"`
+	Received   int64  `json:"received"`
+	Total      int64  `json:"total"`
+	Percent    int    `json:"percent"`
+}
+
+// AttachmentDoneData is the payload of attachment.done.
+type AttachmentDoneData struct {
+	MessageUID uint32 `json:"message_uid"`
+	PartID     uint32 `json:"part_id"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	SHA256     string `json:"sha256,omitempty"`
+}
+
+// DraftSavedData is the payload of draft.saved.
+type DraftSavedData struct {
+	Mailbox     string `json:"mailbox"`
+	UID         uint32 `json:"uid"`
+	UIDValidity uint32 `json:"uid_validity"`
+	MessageID   string `json:"message_id"`
 }

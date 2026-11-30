@@ -22,6 +22,20 @@ const MaxLineBytes = 1 << 20 // 1 MiB
 // response; returning any other error yields CodeInternal.
 type Handler func(req *Request) (any, *Error)
 
+// EventEmitter publishes one event to the calling client.
+//
+// It is only valid during the call that supplied it: emitting after the call
+// returns is a programming error and the write is dropped. It never blocks on
+// an unsubscribed event, so a handler cannot tell whether anyone is listening.
+type EventEmitter func(event string, data any)
+
+// StreamingHandler is a Handler that may emit events while it runs.
+//
+// Long-running methods (an attachment download, a draft save that replaces an
+// older draft) use this to report progress. A client that did not subscribe
+// still receives its response; the events are simply not sent.
+type StreamingHandler func(req *Request, emit EventEmitter) (any, *Error)
+
 // Server is the daemon side of the socket protocol.
 type Server struct {
 	// SocketPath is the listening socket.
@@ -31,6 +45,9 @@ type Server struct {
 	Log *log.Logger
 	// Handle dispatches a validated request.
 	Handle Handler
+	// HandleStream, when set, takes precedence over Handle for methods that
+	// may emit events. Requests handled here still get exactly one response.
+	HandleStream StreamingHandler
 	// MaxConns bounds concurrent client connections. Default 64.
 	MaxConns int64
 
@@ -163,7 +180,8 @@ func (s *Server) serveConn(conn net.Conn) {
 			continue
 		}
 
-		resp := s.dispatch(line)
+		emit := s.eventEmitter(w, conn)
+		resp := s.dispatch(line, emit)
 		resp.V = Version
 
 		data, err := json.Marshal(resp)
@@ -179,6 +197,50 @@ func (s *Server) serveConn(conn net.Conn) {
 		}
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Minute))
 	}
+}
+
+// eventEmitter builds an EventEmitter that writes one event line per call.
+//
+// The client's subscription is enforced by dispatch, not here: this function
+// only knows how to put bytes on the wire.
+func (s *Server) eventEmitter(w *bufio.Writer, conn net.Conn) EventEmitter {
+	var mu sync.Mutex
+	return func(event string, data any) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		ev := Event{V: Version, Event: event}
+		if data != nil {
+			raw, err := json.Marshal(data)
+			if err != nil {
+				s.Log.Printf("ipc: marshal event %s: %v", event, err)
+				return
+			}
+			ev.Data = raw
+		}
+		line, err := json.Marshal(ev)
+		if err != nil {
+			s.Log.Printf("ipc: marshal event %s: %v", event, err)
+			return
+		}
+		if _, err := w.Write(append(line, '\n')); err != nil {
+			return
+		}
+		_ = w.Flush()
+		// A download can run for minutes; keep the connection alive while it
+		// streams.
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	}
+}
+
+// subscribed reports whether the request asked for the given event.
+func subscribed(req *Request, event string) bool {
+	for _, name := range req.Subscribe {
+		if name == event || name == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 // isClosing reports whether Close has begun.
@@ -218,7 +280,10 @@ func trimEOL(b []byte) []byte {
 }
 
 // dispatch validates and executes one request line, never panicking out.
-func (s *Server) dispatch(line []byte) (resp Response) {
+//
+// emit is handed to streaming handlers; it silently discards events the client
+// did not subscribe to, so a handler never needs to know what the client wants.
+func (s *Server) dispatch(line []byte, emit EventEmitter) (resp Response) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			s.Log.Printf("ipc: panic while handling request: %v", rec)
@@ -253,13 +318,36 @@ func (s *Server) dispatch(line []byte) (resp Response) {
 		resp.Error = &Error{Code: CodeBadRequest, Message: "missing \"method\""}
 		return resp
 	}
-	if s.Handle == nil {
+	if s.Handle == nil && s.HandleStream == nil {
 		resp.OK = false
 		resp.Error = &Error{Code: CodeInternal, Message: "no handler installed"}
 		return resp
 	}
 
-	data, hErr := s.Handle(&req)
+	// Gate the emitter on the request's own subscription list, so a handler
+	// can emit unconditionally and a client that never subscribed sees no
+	// extra lines.
+	out := emit
+	if out == nil {
+		out = func(string, any) {}
+	}
+	send := EventEmitter(func(event string, data any) {
+		if subscribed(&req, event) {
+			out(event, data)
+		}
+	})
+
+	var (
+		data any
+		hErr *Error
+	)
+	// HandleStream takes precedence when installed; its implementation is
+	// expected to delegate every non-streaming method back to Handle.
+	if s.HandleStream != nil {
+		data, hErr = s.HandleStream(&req, send)
+	} else {
+		data, hErr = s.Handle(&req)
+	}
 	if hErr != nil {
 		resp.OK = false
 		resp.Error = hErr
