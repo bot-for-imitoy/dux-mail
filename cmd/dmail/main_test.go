@@ -3,8 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"os"
 	"strings"
 	"testing"
+
+	"duxmail/internal/uicmd"
 )
 
 // runCLI is a thin harness around run() that captures nothing: tests call the
@@ -138,4 +142,14 @@ func TestJSONShape(t *testing.T) {
 	if !strings.Contains(body, `"uid":7`) {
 		t.Errorf("fixture drifted: %s", body)
 	}
+}
+
+// TestMain stubs the UI launcher. The real launcher enters a Qt event loop on
+// the process's main thread, which must never happen inside a test binary; the
+// "ui" exit-code case exists to check argument handling, not rendering.
+func TestMain(m *testing.M) {
+	uicmd.Launch = func(entry, snapshot string, stdout, stderr io.Writer) int {
+		return 1
+	}
+	os.Exit(m.Run())
 }

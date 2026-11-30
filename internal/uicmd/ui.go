@@ -177,7 +177,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	return launch(entry, path, stdout, stderr)
+	return Launch(entry, path, stdout, stderr)
 }
 
 // BuildSnapshot gathers the mail state for the UI.
@@ -472,12 +472,36 @@ func demoMessages() []SnapMessage {
 	}
 }
 
-// launch runs the QML window, preferring dux-qt-base when it is installed.
+// Launch runs the QML window. It is a variable so a test can substitute a stub:
+// the real path enters a Qt event loop on the process's main thread and must
+// never run inside a Go test binary.
+var Launch = launch
+
+// launch runs the QML window.
+//
+// When this binary was built with -tags duxqt, the dux-qt-base runtime is
+// linked in and dqb_main runs in this process: there is no separate executable
+// to exec. Otherwise the plain qml6 runtime is used.
 func launch(entry, snapshot string, stdout, stderr io.Writer) int {
+	if version, revision, ok := duxQtInfo(); ok {
+		wrapper, werr := writeQuickshellConfig(entry, snapshot)
+		if werr != nil {
+			fmt.Fprintf(stderr, "ui: prepare dux-qt-base config: %v; falling back to qml6\n", werr)
+		} else {
+			// Qt6 refuses XMLHttpRequest against file:// unless this is set; the
+			// QML layer reads its snapshot that way in both runtimes.
+			_ = os.Setenv("QML_XHR_ALLOW_FILE_READ", "1")
+			fmt.Fprintf(stdout, "ui: rendering %s with dux-qt-base %s (%s)\n", entry, version, revision)
+			fmt.Fprintf(stdout, "ui: snapshot %s\n", snapshot)
+			fmt.Fprintf(stdout, "ui: quickshell config %s\n", wrapper)
+			return runDuxQt(duxQtArgv("dmail", wrapper))
+		}
+	}
+
 	cmd, name := renderCommand(entry, snapshot)
 	if cmd == nil {
 		fmt.Fprintln(stderr, "ui: no QML runtime found.")
-		fmt.Fprintln(stderr, "ui: install qt6-declarative (qml runtime) or dux-qt-base (dux-shell).")
+		fmt.Fprintln(stderr, "ui: install qt6-declarative (qml runtime), or rebuild dmail with -tags duxqt.")
 		fmt.Fprintf(stderr, "ui: the snapshot is still available at %s\n", snapshot)
 		return 1
 	}
@@ -500,23 +524,12 @@ func launch(entry, snapshot string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// renderCommand picks the QML runtime.
+// renderCommand picks the fallback QML runtime (qml6 and friends).
 //
-// dux-qt-base is the dms-native host and takes precedence; the plain `qml`
-// binary keeps the UI usable on a machine without dux installed, which is what
-// makes development and CI possible.
-//
-// The two runtimes take different command lines: `qml` accepts the entry point
-// plus `--data`, while dux-qt-base (Quickshell) only accepts `-p <config>` and
-// rejects extra arguments. A generated one-line config passes the snapshot to
-// Main.qml instead, so dmail needs no Quickshell-specific QML and the previous
-// positional-argument form (which Quickshell rejects) is gone.
+// dux-qt-base is not looked up as an executable: it is a library and is used
+// in-process when the binary was built with -tags duxqt. This function only
+// covers the `qml` CLI contract: `<Main.qml> --data <snapshot>`.
 func renderCommand(entry, snapshot string) (*exec.Cmd, string) {
-	if path, err := exec.LookPath("dux-qt-base"); err == nil {
-		if wrapper, werr := writeQuickshellConfig(entry, snapshot); werr == nil {
-			return exec.Command(path, "-p", wrapper), "dux-qt-base"
-		}
-	}
 	for _, name := range []string{"qml6", "qml", "qmlscene"} {
 		if path, err := exec.LookPath(name); err == nil {
 			return exec.Command(path, "-I", filepath.Dir(entry), entry, "--data", snapshot), name

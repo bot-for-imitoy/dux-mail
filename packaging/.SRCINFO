@@ -8,6 +8,7 @@ pkgbase = dux-mail
 	license = MIT
 	makedepends = go
 	makedepends = gcc
+	makedepends = pkgconf
 	depends = dux-qt-base
 	depends = qt6-declarative
 	depends = glibc

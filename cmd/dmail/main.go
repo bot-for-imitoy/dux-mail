@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"duxmail/internal/cli"
 	"duxmail/internal/daemoncmd"
@@ -19,6 +20,10 @@ import (
 )
 
 func main() {
+	// dux-qt-base's dqb_main must run on the process's main thread. The main
+	// goroutine starts there, and locking it means it cannot migrate before the
+	// UI runtime is entered (uicmd locks again defensively around the call).
+	runtime.LockOSThread()
 	os.Exit(run(os.Args[1:]))
 }
 

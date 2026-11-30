@@ -11,16 +11,21 @@ XVFB_RUN      ?= xvfb-run -a
 GO     ?= go
 PREFIX ?= /usr/local
 
-.PHONY: all build test vet fmt check selftest demo clean install run-daemon qml-test dist pkg
+# TAGS adds optional Go build tags. The only one that matters here is duxqt,
+# which links the dux-qt-base runtime in-process; without it dmail falls back
+# to the qml6 runtime and does not depend on that library at all.
+TAGS ?=
+
+.PHONY: all build test vet fmt check check-duxqt selftest demo clean install run-daemon qml-test dist pkg
 
 all: check build
 
 build:
 	@mkdir -p $(BINDIR)
-	$(GO) build -trimpath -o $(BINARY) ./cmd/dmail
+	$(GO) build -trimpath $(if $(TAGS),-tags "$(TAGS)",) -o $(BINARY) ./cmd/dmail
 
 test:
-	$(GO) test ./... -count=1
+	$(GO) test $(if $(TAGS),-tags "$(TAGS)",) ./... -count=1
 
 vet:
 	$(GO) vet ./...
@@ -44,6 +49,12 @@ check:
 	$(GO) vet ./...
 	$(GO) test ./... -count=1
 	$(MAKE) qml-test
+
+# check-duxqt is check for the optional in-process dux-qt-base runtime.
+# It needs libdux-qt-base + its pkg-config file; the default build does not.
+check-duxqt:
+	$(GO) vet -tags duxqt ./...
+	$(GO) test -tags duxqt ./... -count=1
 
 # selftest runs the full dial -> SELECT -> FETCH -> MIME chain against the
 # built-in fake IMAP server, then starts a real daemon and exercises the IPC

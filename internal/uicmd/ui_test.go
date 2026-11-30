@@ -155,22 +155,6 @@ func TestRenderCommandFallsBackToQML(t *testing.T) {
 	if name == "" {
 		t.Error("renderer name must not be empty")
 	}
-	// dux-qt-base (Quickshell) gets a generated config instead of arguments,
-	// so the entry point and snapshot live in the file, not in argv.
-	if name == "dux-qt-base" {
-		data, err := os.ReadFile(cmd.Args[len(cmd.Args)-1])
-		if err != nil {
-			t.Fatalf("read generated config: %v", err)
-		}
-		if !strings.Contains(string(data), "/tmp/Main.qml") &&
-			!strings.Contains(string(data), `import "file:///tmp"`) {
-			t.Errorf("config does not reference the entry point:\n%s", data)
-		}
-		if !strings.Contains(string(data), "/tmp/snap.json") {
-			t.Errorf("config does not pass the snapshot:\n%s", data)
-		}
-		return
-	}
 	joined := strings.Join(cmd.Args, " ")
 	if !strings.Contains(joined, "/tmp/Main.qml") {
 		t.Errorf("command does not reference the entry point: %s", joined)

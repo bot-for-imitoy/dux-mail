@@ -229,6 +229,16 @@ make pkg MAKEPKG_FLAGS=--nodeps   # build before dux-qt-base is installed
 cd packaging && makepkg --printsrcinfo > .SRCINFO
 ```
 
+The packaged binary links the dux-qt-base runtime in-process (`-tags duxqt`).
+A build without that tag has no dependency on the library and uses `qml6`
+instead:
+
+```
+make build TAGS=duxqt     # in-process dux-qt-base runtime
+make build                # portable: qml6 fallback, no libdux-qt-base
+make check-duxqt          # vet + tests with the tag
+```
+
 `pkgver` is pinned to the program version: the binary is built with
 `-X duxmail/internal/version.Version=$pkgver`, and a test fails if
 `packaging/PKGBUILD` and `internal/version` disagree.
@@ -239,9 +249,9 @@ a rebuild. `dmail ui` searches `$XDG_DATA_DIRS/dux-mail/qml` first (default
 `/usr/local/share:/usr/share`) and only then the directory next to the binary or
 the current checkout.
 
-Runtime dependencies: `dux-qt-base` (the Quickshell runtime as a shared library
-— it needs a host that calls `dqb_main`, e.g. dux-shell; without one, `dmail ui`
-falls back to the `qml6` runtime from `qt6-declarative`). The desktop entry uses
+Runtime dependencies: `dux-qt-base` (Quickshell 0.4.75 as a shared library; the
+`duxqt` build calls `dqb_main` in-process, on the main thread) or
+`qt6-declarative` for the `qml6` fallback. The desktop entry uses
 `Exec=dmail ui`.
 
 ### Theme (matugen)

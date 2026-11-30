@@ -323,24 +323,47 @@ changes with every commit rather than being downloaded.
 
 ## Real-machine rendering (phase 5 verification)
 
-The installed package was run against the real `dux-qt-base` runtime, not only
-against the fallback `qml6`.
+The installed package can run the real `dux-qt-base` runtime, not only the
+fallback `qml6`.
 
-**What dux-qt-base actually is.** The AUR package `dux-qt-base 0.4.75` is
-*Quickshell as a shared library*: `libdux-qt-base.so` exports
-`int dqb_main(int argc, char **argv)` (same CLI contract as `qs`) and ships its
-QML modules under `/usr/share/dux-qt-base/qml`. There is no executable in the
-package. A host program is expected to call `dqb_main`; dux-shell is one such
-host. For this verification a six-line C launcher against the published header
-was built and installed as `/usr/local/bin/dux-qt-base` (it is a harness, not
-part of the dux-mail package). `dmail ui` prefers it when it is on `PATH` and
-falls back to `qml6` otherwise.
+**dux-qt-base is a library, not a program.** The AUR package `dux-qt-base
+0.4.75` installs `libdux-qt-base.so.0.4.75`, headers, a pkg-config file and the
+Quickshell QML modules under `/usr/share/dux-qt-base/qml`; it contains **no
+executable**. Its contract is a C entry point:
 
-**Two runtime contracts, one QML tree.** `qml` takes `<Main.qml> --data <snap>`,
-but Quickshell accepts only `-p <config>` and rejects extra arguments; it also
-refuses imports outside the config folder and bare absolute import paths.
-`dmail ui` therefore stages the installed QML tree (a few dozen KiB) beside the
-snapshot and generates a one-line config:
+```c
+/* Runs the quickshell command line (same argv contract as the qs binary,
+ * argv[0] included) and returns its exit code. Call once per process from
+ * the main thread. */
+DQB_EXPORT int dqb_main(int argc, char** argv);
+```
+
+**The bridge is opt-in via a build tag.** `internal/uicmd/duxqt_cgo.go` carries
+`//go:build duxqt`, links with `#cgo pkg-config: dux-qt-base`, and exposes
+`duxQtInfo()` (via `dqb_version` / `dqb_git_revision`) plus `runDuxQt(argv)`.
+The companion `duxqt_stub.go` (`//go:build !duxqt`) returns "not linked", so a
+default `go build ./cmd/dmail` has **no dependency on the library** and falls
+back to `qml6`. `make check-duxqt`, `make build TAGS=duxqt` and the PKGBUILD's
+`_with_duxqt=1` toggle cover the linked variant; `_with_duxqt=0` builds the
+portable one.
+
+**Main-thread requirement.** `dqb_main` must run on the process's main thread,
+while a Go goroutine may migrate between OS threads. `main.main` calls
+`runtime.LockOSThread()` before anything else, and `runDuxQt` locks again around
+the call. The event loop blocks until the window closes; `dmail ui` returns the
+runtime's exit code.
+
+**Measured argv contract** (`qs` CLI):
+
+```text
+dmail -p /run/user/1000/dux-mail/qml/ui-config.qml
+```
+
+`argv[0]` is present as required, the config path comes via `-p`, and there are
+no extra arguments: Quickshell rejects unknown ones. The config is generated per
+launch because Quickshell only imports QML from inside its config folder and
+refuses bare absolute paths, so the installed tree is staged beside the
+snapshot:
 
 ```qml
 import QtQuick
@@ -348,35 +371,33 @@ import "."
 Main { snapshotPath: "/run/user/1000/dux-mail/ui.json" }
 ```
 
-`Main.qml` exposes `snapshotPath` for exactly this. Nothing Quickshell-specific
-leaks into the shipped QML.
+`Main.qml` exposes `snapshotPath` for this. `dqb_version()` reports
+`0.4.75`, `dqb_git_revision()` reports `v0.4.75`, and `dmail ui` prints both.
 
 **Theme hook (matugen).** The palette travels with the snapshot: `dmail ui`
-reads `$XDG_CONFIG_HOME/dux-mail/theme.json` (or `--theme FILE`), validates that
-every value is a hex colour, and puts it in the snapshot's `theme` object;
-`MailStore.theme` exposes it and `DuxTheme.applyPalette()` assigns it. Pages
-still never contain a colour — only DuxTheme does — and the built-in defaults
-are only a fallback. `packaging/matugen/theme.json` is the template to give
-matugen (`matugen color hex '#7aa2f7' -c config.toml`, installed to
-`/usr/share/dux-mail/matugen/theme.json`), mapping Material roles
-(`background`, `surface_container`, `outline_variant`, `primary`, `error`, …)
-onto DuxTheme's names.
+reads `$XDG_CONFIG_HOME/dux-mail/theme.json` (or `--theme FILE`), keeps only
+valid hex colours, and stores them in `snapshot.theme`; `MailStore.theme`
+exposes it and `DuxTheme.applyPalette()` assigns it. Pages contain no colours.
+The template `packaging/matugen/theme.json` (installed as
+`/usr/share/dux-mail/matugen/theme.json`) maps Material roles onto DuxTheme.
 
 **Measured results** (1024x768 Xvfb, window 900x600 at 0,0, demo snapshot):
 
 | Check | Result |
 |---|---|
-| QML entry point | `ui: rendering /usr/share/dux-mail/qml/Main.qml with dux-qt-base` — the data directory, not `qml6` |
-| dux-qt-base vs qml6, same X server | 60 differing pixels of 540,000 (**0.011%**) |
-| dux vs offscreen `grabToImage` capture | 16,776 of 540,000 (**3.1%**): grayscale vs subpixel text AA in the capture path |
-| Dark matugen palette | background `#121318` covers 379,907 px (48.3% of the root; 70.3% of the window), 9,971 colours |
-| Light matugen palette | background `#18120B`, same 379,907 px, 9,995 colours, list bands unchanged (14–15 transitions over 600 px) |
-| Palette actually applied | rendered `#121318` ≠ DuxTheme default `#16181d`, so the colour came from the theme file, not a hardcoded default |
-| Dark vs light | every pixel changes RGB (100%) while region sizes stay identical — structure fixed, palette swapped |
+| QML entry point | `ui: rendering /usr/share/dux-mail/qml/Main.qml with dux-qt-base 0.4.75 (v0.4.75)` |
+| dux-qt-base (in-process) vs qml6, same X server | 55 differing pixels of 540,000 (**0.010%**), RMSE 2.63/65535 (4.0e-5) |
+| dux-qt-base vs offscreen `grabToImage` capture | 16,776 of 540,000 (**3.1%**), RMSE 2.47% — grayscale vs subpixel text AA in the capture path |
+| Dark matugen palette | background `#121318` × 379,907 px (root 48.3%, window 70.3%), 9,971 colours |
+| Light matugen palette | background `#18120B` × 379,907 px, 9,993 colours; identical region sizes |
+| Palette actually applied | `#121318` ≠ DuxTheme default `#16181d`, so the colour comes from the theme file |
+| Dark vs light | 540,000/540,000 pixels change colour while region sizes stay identical |
+| List bands | 14–15 transitions over 600 px at x=500 in both palettes |
 
-Run dependencies, therefore: `dux-qt-base` (runtime) plus a Quickshell host that
-calls `dqb_main`, or `qt6-declarative` for the `qml6` fallback; `glibc`.
-`matugen` is optional and only used to generate the theme file.
+Runtime dependencies: `dux-qt-base` (library, for the `duxqt` build) or
+`qt6-declarative` (for the `qml6` fallback), plus `glibc`. `pkgconf` is a build
+dependency of the tagged build. `matugen` is optional and only generates the
+theme file.
 
 ## The QML interface
 

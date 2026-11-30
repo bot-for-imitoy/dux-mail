@@ -69,17 +69,10 @@ func TestDefaultThemePathHonoursXDG(t *testing.T) {
 	}
 }
 
-// TestRenderCommandWritesQuickshellConfig covers the dux-qt-base contract:
-// Quickshell takes `-p <config>` and rejects extra arguments, so the wrapper
-// must carry both the entry point and the snapshot.
-func TestRenderCommandWritesQuickshellConfig(t *testing.T) {
-	bin := t.TempDir()
-	fake := filepath.Join(bin, "dux-qt-base")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-
+// TestWriteQuickshellConfigStagesQML pins the dux-qt-base contract: Quickshell
+// takes `-p <config>`, rejects extra arguments, and only imports QML from
+// inside the config folder, so the tree must be staged next to the config.
+func TestWriteQuickshellConfigStagesQML(t *testing.T) {
 	entryDir := t.TempDir()
 	entry := filepath.Join(entryDir, "Main.qml")
 	if err := os.WriteFile(entry, []byte("import QtQuick\nItem {}\n"), 0o644); err != nil {
@@ -90,14 +83,13 @@ func TestRenderCommandWritesQuickshellConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd, name := renderCommand(entry, snap)
-	if name != "dux-qt-base" {
-		t.Fatalf("renderer = %q, want dux-qt-base", name)
+	wrapper, err := writeQuickshellConfig(entry, snap)
+	if err != nil {
+		t.Fatalf("writeQuickshellConfig: %v", err)
 	}
-	if len(cmd.Args) != 3 || cmd.Args[1] != "-p" {
-		t.Fatalf("args = %v, want [dux-qt-base -p <config>]", cmd.Args)
+	if filepath.Dir(wrapper) != filepath.Join(filepath.Dir(snap), "qml") {
+		t.Errorf("wrapper = %q, want it inside the staged QML tree", wrapper)
 	}
-	wrapper := cmd.Args[2]
 	data, err := os.ReadFile(wrapper)
 	if err != nil {
 		t.Fatalf("read generated config: %v", err)
@@ -106,14 +98,10 @@ func TestRenderCommandWritesQuickshellConfig(t *testing.T) {
 	if !strings.Contains(text, `import "."`) {
 		t.Errorf("config does not import the staged QML directory:\n%s", text)
 	}
-	staged := filepath.Join(filepath.Dir(wrapper), "Main.qml")
-	if _, err := os.Stat(staged); err != nil {
-		t.Errorf("QML tree was not staged next to the config: %v", err)
-	}
 	if !strings.Contains(text, `snapshotPath: "`+snap+`"`) {
 		t.Errorf("config does not pass the snapshot:\n%s", text)
 	}
-	if !strings.Contains(text, "Main {") {
-		t.Errorf("config does not instantiate Main:\n%s", text)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(wrapper), "Main.qml")); err != nil {
+		t.Errorf("Main.qml was not staged next to the config: %v", err)
 	}
 }

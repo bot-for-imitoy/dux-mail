@@ -15,7 +15,10 @@ arch=('x86_64' 'aarch64')
 url="https://example.invalid/dux-mail"
 license=('MIT')
 depends=('dux-qt-base' 'qt6-declarative' 'glibc')
-makedepends=('go' 'gcc')
+makedepends=('go' 'gcc' 'pkgconf')
+# Link the dux-qt-base runtime in-process (dqb_main). Set _with_duxqt=0 to
+# build the portable variant that falls back to the qml6 runtime instead.
+_with_duxqt=1
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 # The Go toolchain strips and embeds its own debug info; makepkg's strip/debug
@@ -38,7 +41,11 @@ build() {
   # linker drags in libresolv, which namcap then reports as an unused shared
   # library (glibc merged the stubs into libc). The pure resolver is also the
   # one that respects Go's timeouts instead of blocking in libc.
-  go build -trimpath -buildmode=pie -tags netgo,osusergo \
+  local tags="netgo,osusergo"
+  if [[ $_with_duxqt -eq 1 ]]; then
+    tags+=",duxqt"
+  fi
+  go build -trimpath -buildmode=pie -tags "$tags" \
     -ldflags "-s -w -linkmode external -extldflags '-Wl,-z,relro,-z,now,--as-needed' -X duxmail/internal/version.Version=$pkgver" \
     -o bin/dmail ./cmd/dmail
 }
