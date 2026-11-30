@@ -1,0 +1,16 @@
+{
+  "background": "{{colors.background.default.hex}}",
+  "surface": "{{colors.surface.default.hex}}",
+  "surfaceAlt": "{{colors.surface_container.default.hex}}",
+  "surfaceHover": "{{colors.surface_container_high.default.hex}}",
+  "border": "{{colors.outline_variant.default.hex}}",
+  "text": "{{colors.on_surface.default.hex}}",
+  "textMuted": "{{colors.on_surface_variant.default.hex}}",
+  "textFaint": "{{colors.outline.default.hex}}",
+  "accent": "{{colors.primary.default.hex}}",
+  "accentText": "{{colors.on_primary.default.hex}}",
+  "unread": "{{colors.primary_container.default.hex}}",
+  "warning": "{{colors.secondary.default.hex}}",
+  "danger": "{{colors.error.default.hex}}",
+  "success": "{{colors.tertiary.default.hex}}"
+}

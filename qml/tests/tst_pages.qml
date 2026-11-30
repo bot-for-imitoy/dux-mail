@@ -256,6 +256,33 @@ TestCase {
         page.destroy()
     }
 
+    // --- theme hook -------------------------------------------------------
+    function test_themeApplyPaletteAcceptsOnlyColours() {
+        var originalBackground = DuxTheme.background
+        var originalSurface = DuxTheme.surface
+        DuxTheme.applyPalette({
+            background: "#102030",
+            accent: "#abcdef",
+            surface: "not-a-colour",
+            bogus: "#ffffff"
+        })
+        compare(DuxTheme.background, "#102030")
+        compare(DuxTheme.accent, "#abcdef")
+        compare(DuxTheme.surface, originalSurface, "invalid colours must be ignored")
+        // Restore so later pixel tests see the shipped palette again.
+        DuxTheme.applyPalette({ background: originalBackground })
+        compare(DuxTheme.background, originalBackground)
+    }
+
+    function test_mailStoreCarriesThemeFromSnapshot() {
+        store._apply({ theme: { background: "#0a0b0c", accent: "#ff8800" } })
+        compare(store.theme.background, "#0a0b0c")
+        compare(store.theme.accent, "#ff8800")
+        // Offline must not keep a stale palette around.
+        store._enterOffline("offline for theme test")
+        compare(JSON.stringify(store.theme), "{}")
+    }
+
     // --- folders (S5.1) ---------------------------------------------------
     function test_foldersPageListsRolesAndCounts() {
         store.loadDemo()

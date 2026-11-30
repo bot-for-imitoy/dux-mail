@@ -321,6 +321,63 @@ ship; `make pkg` stages it next to the PKGBUILD and runs `makepkg`. The
 checksum is `SKIP` on purpose: the tarball is generated from the same tree and
 changes with every commit rather than being downloaded.
 
+## Real-machine rendering (phase 5 verification)
+
+The installed package was run against the real `dux-qt-base` runtime, not only
+against the fallback `qml6`.
+
+**What dux-qt-base actually is.** The AUR package `dux-qt-base 0.4.75` is
+*Quickshell as a shared library*: `libdux-qt-base.so` exports
+`int dqb_main(int argc, char **argv)` (same CLI contract as `qs`) and ships its
+QML modules under `/usr/share/dux-qt-base/qml`. There is no executable in the
+package. A host program is expected to call `dqb_main`; dux-shell is one such
+host. For this verification a six-line C launcher against the published header
+was built and installed as `/usr/local/bin/dux-qt-base` (it is a harness, not
+part of the dux-mail package). `dmail ui` prefers it when it is on `PATH` and
+falls back to `qml6` otherwise.
+
+**Two runtime contracts, one QML tree.** `qml` takes `<Main.qml> --data <snap>`,
+but Quickshell accepts only `-p <config>` and rejects extra arguments; it also
+refuses imports outside the config folder and bare absolute import paths.
+`dmail ui` therefore stages the installed QML tree (a few dozen KiB) beside the
+snapshot and generates a one-line config:
+
+```qml
+import QtQuick
+import "."
+Main { snapshotPath: "/run/user/1000/dux-mail/ui.json" }
+```
+
+`Main.qml` exposes `snapshotPath` for exactly this. Nothing Quickshell-specific
+leaks into the shipped QML.
+
+**Theme hook (matugen).** The palette travels with the snapshot: `dmail ui`
+reads `$XDG_CONFIG_HOME/dux-mail/theme.json` (or `--theme FILE`), validates that
+every value is a hex colour, and puts it in the snapshot's `theme` object;
+`MailStore.theme` exposes it and `DuxTheme.applyPalette()` assigns it. Pages
+still never contain a colour — only DuxTheme does — and the built-in defaults
+are only a fallback. `packaging/matugen/theme.json` is the template to give
+matugen (`matugen color hex '#7aa2f7' -c config.toml`, installed to
+`/usr/share/dux-mail/matugen/theme.json`), mapping Material roles
+(`background`, `surface_container`, `outline_variant`, `primary`, `error`, …)
+onto DuxTheme's names.
+
+**Measured results** (1024x768 Xvfb, window 900x600 at 0,0, demo snapshot):
+
+| Check | Result |
+|---|---|
+| QML entry point | `ui: rendering /usr/share/dux-mail/qml/Main.qml with dux-qt-base` — the data directory, not `qml6` |
+| dux-qt-base vs qml6, same X server | 60 differing pixels of 540,000 (**0.011%**) |
+| dux vs offscreen `grabToImage` capture | 16,776 of 540,000 (**3.1%**): grayscale vs subpixel text AA in the capture path |
+| Dark matugen palette | background `#121318` covers 379,907 px (48.3% of the root; 70.3% of the window), 9,971 colours |
+| Light matugen palette | background `#18120B`, same 379,907 px, 9,995 colours, list bands unchanged (14–15 transitions over 600 px) |
+| Palette actually applied | rendered `#121318` ≠ DuxTheme default `#16181d`, so the colour came from the theme file, not a hardcoded default |
+| Dark vs light | every pixel changes RGB (100%) while region sizes stay identical — structure fixed, palette swapped |
+
+Run dependencies, therefore: `dux-qt-base` (runtime) plus a Quickshell host that
+calls `dqb_main`, or `qt6-declarative` for the `qml6` fallback; `glibc`.
+`matugen` is optional and only used to generate the theme file.
+
 ## The QML interface
 
 `dmail ui` renders the window. It is a thin QML layer over a JSON snapshot that

@@ -55,6 +55,23 @@ QtObject {
     property int rowHeight: 34
     property int headerHeight: 44
 
+    // applyPalette copies a palette object (as produced by matugen) onto the
+    // theme. Only known colour properties with valid hex values are applied;
+    // anything else is ignored, so a bad theme cannot blank the UI.
+    function applyPalette(palette) {
+        if (!palette || typeof palette !== "object")
+            return
+        var keys = ["background", "surface", "surfaceAlt", "surfaceHover", "border",
+                    "text", "textMuted", "textFaint",
+                    "accent", "accentText", "unread", "warning", "danger", "success"]
+        var hex = /^#[0-9a-fA-F]{3,8}$/
+        for (var i = 0; i < keys.length; ++i) {
+            var value = palette[keys[i]]
+            if (typeof value === "string" && hex.test(value))
+                theme[keys[i]] = value
+        }
+    }
+
     // --- derived helpers -------------------------------------------------
     // Whether the palette is dark, so components can pick hairline vs shadow.
     readonly property bool dark: luminance(background) < 0.5

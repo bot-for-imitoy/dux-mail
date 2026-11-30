@@ -239,8 +239,26 @@ a rebuild. `dmail ui` searches `$XDG_DATA_DIRS/dux-mail/qml` first (default
 `/usr/local/share:/usr/share`) and only then the directory next to the binary or
 the current checkout.
 
-Runtime dependencies: `dux-qt-base` (preferred QML shell) and `qt6-declarative`
-(fallback `qml` runtime). The desktop entry uses `Exec=dmail ui`.
+Runtime dependencies: `dux-qt-base` (the Quickshell runtime as a shared library
+— it needs a host that calls `dqb_main`, e.g. dux-shell; without one, `dmail ui`
+falls back to the `qml6` runtime from `qt6-declarative`). The desktop entry uses
+`Exec=dmail ui`.
+
+### Theme (matugen)
+
+`dmail ui` applies a palette from `$XDG_CONFIG_HOME/dux-mail/theme.json`
+(or `--theme FILE`). The template shipped at
+`/usr/share/dux-mail/matugen/theme.json` maps Material You roles onto DuxTheme;
+generate it with matugen, for example:
+
+```
+matugen color hex '#7aa2f7' --config ~/.config/matugen/dux-mail.toml
+```
+
+with a config entry pointing `input_path` at the installed template and
+`output_path` at `~/.config/dux-mail/theme.json`. Only hex colours are applied;
+unknown keys and bad values are ignored, and the shipped defaults remain the
+fallback.
 
 ## Commands
 

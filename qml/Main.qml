@@ -25,6 +25,19 @@ Window {
     readonly property string _snapshotArg: _argValue("--data")
     readonly property bool _demoMode: Qt.application.arguments.indexOf("--demo") >= 0
 
+    // A Quickshell host cannot pass arguments through, so it generates a config
+    // that sets these instead. Both renderers therefore show the same thing.
+    property string snapshotPath: ""
+    property bool demoMode: false
+
+    // applyTheme copies a palette (from the snapshot) into DuxTheme. Doing it
+    // here rather than defaulting colours per page is what keeps every page
+    // free of hardcoded colours while still following matugen.
+    function applyTheme() {
+        if (store.theme && typeof store.theme === "object")
+            DuxTheme.applyPalette(store.theme)
+    }
+
     function _argValue(flag) {
         var args = Qt.application.arguments
         var i = args.indexOf(flag)
@@ -33,12 +46,29 @@ Window {
 
     MailStore {
         id: store
-        snapshotPath: window._demoMode ? "" : window._snapshotArg
+        snapshotPath: window.snapshotPath.length > 0
+                      ? window.snapshotPath
+                      : (window._demoMode ? "" : window._snapshotArg)
+    }
+
+    Connections {
+        target: store
+        function onThemeChanged() { window.applyTheme() }
     }
 
     Component.onCompleted: {
-        if (window._demoMode)
+        if (window.snapshotPath.length === 0 && (window.demoMode || window._demoMode))
             store.loadDemo()
+        window.applyTheme()
+    }
+
+    // An explicit background layer rather than relying on Window.color: the
+    // theme can then be grabbed/screenshotted (and it keeps the palette in one
+    // place even if the window colour is overridden by a host).
+    Rectangle {
+        anchors.fill: parent
+        color: DuxTheme.background
+        z: -1
     }
 
     RowLayout {

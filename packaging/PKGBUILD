@@ -66,6 +66,11 @@ package() {
   install -Dm644 "$srcdir/$pkgname-$pkgver/packaging/dux-mail.desktop" \
     "$pkgdir/usr/share/applications/dux-mail.desktop"
 
+  # matugen template: copying it into place is the documented way to give
+  # dux-mail the shell's Material You palette.
+  install -Dm644 "$srcdir/$pkgname-$pkgver/packaging/matugen/theme.json" \
+    "$pkgdir/usr/share/dux-mail/matugen/theme.json"
+
   install -Dm644 "$srcdir/$pkgname-$pkgver/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

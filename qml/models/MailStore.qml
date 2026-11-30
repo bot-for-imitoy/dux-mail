@@ -50,6 +50,10 @@ QtObject {
     property bool foldersCached: false
     property string foldersWarning: ""
 
+    // Palette from the snapshot (matugen output or a hand-written file).
+    // Empty means DuxTheme keeps its built-in defaults.
+    property var theme: ({})
+
     // Attachments of the currently open message:
     property var attachments: []
 
@@ -109,6 +113,7 @@ QtObject {
         folders = []
         foldersCached = false
         foldersWarning = ""
+        theme = ({})
         total = 0
         accountEmail = ""
         source = ""
@@ -175,6 +180,7 @@ QtObject {
         folders = boxes
         foldersCached = doc.folders_cached === true
         foldersWarning = doc.folders_warning || ""
+        theme = (doc.theme && typeof doc.theme === "object") ? doc.theme : ({})
 
         if (doc.error) {
             state = "error"
