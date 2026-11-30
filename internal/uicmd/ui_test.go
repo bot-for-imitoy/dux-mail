@@ -163,3 +163,49 @@ func TestRenderCommandFallsBackToQML(t *testing.T) {
 		t.Errorf("command does not pass the snapshot: %s", joined)
 	}
 }
+
+// TestDefaultQMLPathPrefersDataDir pins the installed layout: QML ships in
+// /usr/share/dux-mail/qml, so the data directories must win over the source
+// tree fallback. This is what lets a theme update replace a file without a
+// rebuild, and what makes the packaged binary work from /usr/bin.
+func TestDefaultQMLPathPrefersDataDir(t *testing.T) {
+	prefix := t.TempDir()
+	qmlDir := filepath.Join(prefix, "dux-mail", "qml")
+	if err := os.MkdirAll(qmlDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	entry := filepath.Join(qmlDir, "Main.qml")
+	if err := os.WriteFile(entry, []byte("// installed entry\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	t.Setenv("DUXMAIL_QML", "")
+	t.Setenv("XDG_DATA_DIRS", prefix+":/nonexistent/share")
+
+	if got := defaultQMLPath(); got != entry {
+		t.Errorf("defaultQMLPath() = %q, want the data-dir entry %q", got, entry)
+	}
+
+	// The data directory must be the first candidate, so an installed QML tree
+	// always wins over a source checkout that happens to be the cwd.
+	candidates := qmlCandidates()
+	if len(candidates) == 0 || candidates[0] != entry {
+		t.Errorf("qmlCandidates()[0] = %q, want the data-dir entry %q", candidates, entry)
+	}
+}
+
+// TestDefaultQMLPathSkipsDirectories guards against a directory named Main.qml
+// being handed to the QML runtime.
+func TestDefaultQMLPathSkipsDirectories(t *testing.T) {
+	prefix := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(prefix, "dux-mail", "qml", "Main.qml"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	t.Setenv("DUXMAIL_QML", "")
+	t.Setenv("XDG_DATA_DIRS", prefix)
+	if got := defaultQMLPath(); got != "" && filepath.Base(got) == "Main.qml" {
+		if st, err := os.Stat(got); err == nil && st.IsDir() {
+			t.Errorf("defaultQMLPath returned the directory %q", got)
+		}
+	}
+}

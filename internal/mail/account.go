@@ -14,6 +14,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 
 	"duxmail/internal/config"
+	"duxmail/internal/version"
 )
 
 // Client is a connected IMAP session bound to one account.
@@ -73,7 +74,7 @@ func (cl *Client) login() error {
 	}
 	// Some providers are happier when the client identifies itself (RFC 2971).
 	if caps := cl.c.Caps(); caps.Has(imap.CapID) {
-		id := &imap.IDData{Name: "dux-mail", Version: "0.1.0", Vendor: "duxlabs"}
+		id := &imap.IDData{Name: "dux-mail", Version: version.Version, Vendor: "duxlabs"}
 		_, _ = cl.c.ID(id).Wait()
 	}
 	return nil

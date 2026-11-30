@@ -2,6 +2,8 @@
 # a stale root-level binary is how people end up testing the wrong build.
 BINDIR := bin
 BINARY := $(BINDIR)/dmail
+VERSION := $(shell sed -n 's/^var Version = "\(.*\)"$$/\1/p' internal/version/version.go)
+DISTNAME := dux-mail-$(VERSION)
 
 QMLTESTRUNNER ?= /usr/lib/qt6/bin/qmltestrunner
 XVFB_RUN      ?= xvfb-run -a
@@ -9,7 +11,7 @@ XVFB_RUN      ?= xvfb-run -a
 GO     ?= go
 PREFIX ?= /usr/local
 
-.PHONY: all build test vet fmt check selftest demo clean install run-daemon qml-test
+.PHONY: all build test vet fmt check selftest demo clean install run-daemon qml-test dist pkg
 
 all: check build
 
@@ -61,5 +63,27 @@ demo: build
 install: build
 	install -Dm755 $(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
 
+# dist packs the tracked tree into the release tarball the PKGBUILD consumes.
+# It uses git archive, so only committed files ship: a dirty worktree cannot
+# leak a stray binary or a credential into the package.
+dist:
+	@test -n "$(VERSION)" || { echo "could not read the version"; exit 1; }
+	rm -rf dist/$(DISTNAME)
+	mkdir -p dist
+	git archive --prefix=$(DISTNAME)/ HEAD | tar -x -C dist
+	tar -czf dist/$(DISTNAME).tar.gz -C dist $(DISTNAME)
+	rm -rf dist/$(DISTNAME)
+	@echo "dist/$(DISTNAME).tar.gz"
+
+# pkg stages the tarball next to the PKGBUILD and builds the package.
+#
+# makepkg verifies runtime dependencies before building; on a machine that does
+# not have dux-qt-base installed yet, pass the documented escape hatch:
+#   make pkg MAKEPKG_FLAGS=--nodeps
+MAKEPKG_FLAGS ?=
+pkg: dist
+	cp dist/$(DISTNAME).tar.gz packaging/
+	cd packaging && makepkg -f $(MAKEPKG_FLAGS)
+
 clean:
-	rm -rf $(BINDIR) dmail
+	rm -rf $(BINDIR) dmail dist packaging/src packaging/pkg packaging/*.tar.gz packaging/*.pkg.tar.zst

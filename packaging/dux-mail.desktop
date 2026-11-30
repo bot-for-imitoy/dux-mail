@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=dux-mail
+GenericName=Mail Client
+Comment=Minimal IMAP/SMTP mail client with a Qt Quick interface
+Exec=dmail ui
+Icon=mail-message
+Terminal=false
+Categories=Network;Email;
+Keywords=mail;email;imap;smtp;
+StartupNotify=true

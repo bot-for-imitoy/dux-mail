@@ -216,6 +216,32 @@ IMAP/SMTP must be enabled in the webmail settings, and third-party clients
 generally need a dedicated client password rather than the account password.
 Check the webmail UI before retrying — repeated failures can lock the account.
 
+## Packaging (Arch)
+
+The repository ships its own `PKGBUILD` under `packaging/`. The package builds
+from a release tarball generated from the git tree, so only committed files can
+ship:
+
+```
+make dist                 # dist/dux-mail-<version>.tar.gz (git archive)
+make pkg                  # stage the tarball in packaging/ and run makepkg
+make pkg MAKEPKG_FLAGS=--nodeps   # build before dux-qt-base is installed
+cd packaging && makepkg --printsrcinfo > .SRCINFO
+```
+
+`pkgver` is pinned to the program version: the binary is built with
+`-X duxmail/internal/version.Version=$pkgver`, and a test fails if
+`packaging/PKGBUILD` and `internal/version` disagree.
+
+The installed layout is `/usr/bin/dmail` plus `/usr/share/dux-mail/qml`;
+QML stays in the data directory so a theme or page change is a file update, not
+a rebuild. `dmail ui` searches `$XDG_DATA_DIRS/dux-mail/qml` first (default
+`/usr/local/share:/usr/share`) and only then the directory next to the binary or
+the current checkout.
+
+Runtime dependencies: `dux-qt-base` (preferred QML shell) and `qt6-declarative`
+(fallback `qml` runtime). The desktop entry uses `Exec=dmail ui`.
+
 ## Commands
 
 ```

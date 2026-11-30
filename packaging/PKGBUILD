@@ -1,0 +1,71 @@
+# Maintainer: dux-mail maintainers <maintainers@dux-mail.invalid>
+#
+# This PKGBUILD builds the package from a release tarball produced by
+# `make dist` in the repository root. The tarball is generated from the git
+# tree, so the checksum is intentionally SKIP: it changes with every commit
+# and is not fetched from a network source. Regenerate with:
+#
+#   make dist && cp dist/dux-mail-*.tar.gz packaging/
+#   cd packaging && makepkg -si
+pkgname=dux-mail
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Minimal IMAP/SMTP mail client with a Qt Quick interface"
+arch=('x86_64' 'aarch64')
+url="https://example.invalid/dux-mail"
+license=('MIT')
+depends=('dux-qt-base' 'qt6-declarative' 'glibc')
+makedepends=('go' 'gcc')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+# The Go toolchain strips and embeds its own debug info; makepkg's strip/debug
+# steps would only produce a second, empty debug package.
+options=('!strip' '!debug')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # The installed binary reports the package version, so `dmail --version` and
+  # `pacman -Q dux-mail` can never disagree.
+  #
+  # A Go binary is hardened here rather than left static: PIE plus full RELRO
+  # (the external linker is required for -z now on Go). namcap flags a plain
+  # static Go build for both, and a mail client is exactly the kind of program
+  # worth sacrificing a few milliseconds of startup for.
+  export CGO_ENABLED=1
+  export GOFLAGS="${GOFLAGS:-} -mod=mod"
+  # netgo/osusergo keep DNS and user lookup in pure Go: with cgo enabled the
+  # linker drags in libresolv, which namcap then reports as an unused shared
+  # library (glibc merged the stubs into libc). The pure resolver is also the
+  # one that respects Go's timeouts instead of blocking in libc.
+  go build -trimpath -buildmode=pie -tags netgo,osusergo \
+    -ldflags "-s -w -linkmode external -extldflags '-Wl,-z,relro,-z,now,--as-needed' -X duxmail/internal/version.Version=$pkgver" \
+    -o bin/dmail ./cmd/dmail
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  go test ./... -count=1
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  install -Dm755 bin/dmail "$pkgdir/usr/bin/dmail"
+
+  # QML is data, not code baked into the binary: a theme or page change can be
+  # shipped as a file update without recompiling. uicmd searches
+  # $XDG_DATA_DIRS/dux-mail/qml before anything else.
+  install -d "$pkgdir/usr/share/dux-mail"
+  cp -r qml "$pkgdir/usr/share/dux-mail/qml"
+  # The QML test suite and its fixture are development material, not runtime:
+  # never ship them to /usr/share.
+  rm -rf "$pkgdir/usr/share/dux-mail/qml/tests"
+  find "$pkgdir/usr/share/dux-mail/qml" -type f -exec chmod 0644 {} +
+
+  install -Dm644 "$srcdir/$pkgname-$pkgver/packaging/dux-mail.desktop" \
+    "$pkgdir/usr/share/applications/dux-mail.desktop"
+
+  install -Dm644 "$srcdir/$pkgname-$pkgver/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

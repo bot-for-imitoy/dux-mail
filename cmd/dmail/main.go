@@ -15,9 +15,8 @@ import (
 	"duxmail/internal/cli"
 	"duxmail/internal/daemoncmd"
 	"duxmail/internal/uicmd"
+	"duxmail/internal/version"
 )
-
-const version = "0.1.0"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -32,7 +31,7 @@ func run(args []string) int {
 // entry point testable.
 func runWith(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintf(stderr, "dmail %s — dux-mail client\n\n", version)
+		fmt.Fprintf(stderr, "dmail %s — dux-mail client\n\n", version.Version)
 		rootUsage(stderr)
 		return 2
 	}
@@ -57,7 +56,7 @@ func runWith(args []string, stdout, stderr io.Writer) int {
 	case "ui":
 		return uicmd.Run(args[1:], stdout, stderr)
 	case "version", "--version", "-v":
-		fmt.Fprintf(stdout, "dmail %s\n", version)
+		fmt.Fprintf(stdout, "dmail %s\n", version.Version)
 		return 0
 	case "help", "-h", "--help":
 		rootUsage(stdout)

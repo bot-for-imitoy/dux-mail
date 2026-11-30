@@ -334,30 +334,56 @@ func mustSocketPath() string {
 	return filepath.Join(os.TempDir(), "dux-mail")
 }
 
-// defaultQMLPath looks for qml/Main.qml next to the executable and then in the
-// source tree, so both an installed build and `go run` work.
+// defaultQMLPath returns the QML entry point.
+//
+// The installed layout wins: QML lives in the data directories, not inside the
+// binary, so replacing a page or a theme never needs a rebuild. Only after the
+// data directories are exhausted does it look next to the executable (a prefix
+// install such as /opt) and finally in the current directory (a source
+// checkout). DUXMAIL_QML overrides everything.
 func defaultQMLPath() string {
 	if env := os.Getenv("DUXMAIL_QML"); env != "" {
 		return env
 	}
-	var candidates []string
+	for _, c := range qmlCandidates() {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+// qmlCandidates lists where Main.qml may live, in priority order.
+func qmlCandidates() []string {
+	var out []string
+
+	// Installed layout: $XDG_DATA_DIRS/dux-mail/qml/Main.qml. The default is
+	// the XDG fallback, so /usr/share/dux-mail/qml is found on any distro with
+	// an XDG-conformant environment.
+	dataDirs := os.Getenv("XDG_DATA_DIRS")
+	if strings.TrimSpace(dataDirs) == "" {
+		dataDirs = "/usr/local/share:/usr/share"
+	}
+	for _, dir := range strings.Split(dataDirs, ":") {
+		if dir == "" {
+			continue
+		}
+		out = append(out, filepath.Join(dir, "dux-mail", "qml", "Main.qml"))
+	}
+
+	// Prefix installs and the build tree.
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
-		candidates = append(candidates,
+		out = append(out,
 			filepath.Join(dir, "qml", "Main.qml"),
 			filepath.Join(dir, "..", "share", "dux-mail", "qml", "Main.qml"),
 			filepath.Join(dir, "..", "qml", "Main.qml"),
 		)
 	}
 	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Join(wd, "qml", "Main.qml"))
+		out = append(out, filepath.Join(wd, "qml", "Main.qml"))
 	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return ""
+	return out
 }
 
 // demoMessages is the fixture used by `dmail ui --demo`.

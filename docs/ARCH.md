@@ -289,6 +289,38 @@ show a bar without the socket carrying a message per 32 KiB. The final
 `attachment.done` carries the path, size and SHA-256, which is what lets a
 caller verify the file independently — the selftest does exactly that.
 
+## Packaging and runtime layout
+
+The package is a single binary plus data:
+
+```
+/usr/bin/dmail
+/usr/share/dux-mail/qml/{Main.qml,DuxTheme.qml,components,models,pages}
+/usr/share/applications/dux-mail.desktop
+/usr/share/licenses/dux-mail/LICENSE
+```
+
+QML is **not embedded** in the binary. `uicmd` resolves the entry point in this
+order: `DUXMAIL_QML`, then `$XDG_DATA_DIRS/dux-mail/qml/Main.qml` (default
+`/usr/local/share:/usr/share`), then next to the executable, then the current
+directory. The installed package therefore finds its pages from any working
+directory, and a theme or page change is a file update — no rebuild, no
+reinstall of the binary.
+
+The build is hardened rather than left as a plain static Go binary:
+`-buildmode=pie`, external linking with full RELRO (`-z relro -z now`), and
+`-tags netgo,osusergo` so DNS and user lookups stay in pure Go (with cgo on,
+the linker pulls in `libresolv`, which glibc has already merged into libc and
+which namcap reports as unused). The version is injected with
+`-X duxmail/internal/version.Version=$pkgver`, so `dmail --version` always
+matches the package version; a test enforces that `packaging/PKGBUILD` and the
+source agree.
+
+`make dist` produces the tarball with `git archive`, so only committed files
+ship; `make pkg` stages it next to the PKGBUILD and runs `makepkg`. The
+checksum is `SKIP` on purpose: the tarball is generated from the same tree and
+changes with every commit rather than being downloaded.
+
 ## The QML interface
 
 `dmail ui` renders the window. It is a thin QML layer over a JSON snapshot that

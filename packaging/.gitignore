@@ -1,0 +1,6 @@
+# makepkg scratch space and the local release tarball. Nothing here is source.
+src/
+pkg/
+*.tar.gz
+*.pkg.tar.zst
+*.pkg.tar.xz
