@@ -12,9 +12,13 @@ and `docs/IPC.md` for the socket protocol.
 
 ```sh
 make check      # gofmt + vet + tests (this is what CI runs)
-make build      # -> ./dmail
+make build      # -> bin/dmail   (build output lives in bin/, never in the repo root)
 make selftest   # end-to-end, including a real daemon over the socket
 ```
+
+Build artifacts go to **`bin/`** only. Keep the repository root free of
+binaries: a stale root-level `dmail` is the fastest way to test the wrong
+build and draw the wrong conclusion. `make clean` removes `bin/`.
 
 Requires Go 1.24+; developed against Go 1.27. No CGO, no Qt for the CLI.
 
@@ -24,7 +28,7 @@ The CLI ships with an in-process fake IMAP server, so nothing needs network
 access or credentials:
 
 ```console
-$ ./dmail cli inbox --limit 5 --demo
+$ ./bin/dmail cli inbox --limit 5 --demo
 # using the built-in fake IMAP server (no network, no credentials)
 INBOX — 4 message(s) total, showing 4
 #   UID     FROM               DATE         SUBJECT
@@ -35,7 +39,7 @@ INBOX — 4 message(s) total, showing 4
 ```
 
 ```console
-$ ./dmail selftest
+$ ./bin/dmail selftest
 dmail selftest — source=demo
 
   [PASS] start fake server            127.0.0.1:36227
@@ -53,17 +57,17 @@ dmail selftest — source=demo
 ## Daemon and IPC
 
 ```console
-$ dmail daemon --background     # fork, wait until the socket answers
+$ ./bin/dmail daemon --background     # fork, wait until the socket answers
 daemon started (pid 50880)
 socket: /run/user/1000/dux-mail/sock
 log:    /tmp/dmail-daemon.log
 
-$ dmail cli inbox --limit 3     # served over the socket
+$ ./bin/dmail cli inbox --limit 3     # served over the socket
 # connected through the dmail daemon
 INBOX — 4 message(s) total, showing 3
 
-$ dmail daemon status           # pid, uptime, accounts, credential backend
-$ dmail daemon stop
+$ ./bin/dmail status             # pid, uptime, accounts, credential backend
+$ ./bin/dmail daemon stop
 ```
 
 With no daemon running, `dmail cli` connects straight to the IMAP server and
@@ -89,14 +93,14 @@ email = "you@example.com"
 Store a password with either backend:
 
 ```console
-$ printf '%s' "$APP_PASSWORD" | dmail accounts set-password you@example.com --stdin
-$ dmail cli accounts list
-$ dmail cli status      # shows which backend is in use
+$ printf '%s' "$APP_PASSWORD" | ./bin/dmail accounts set-password you@example.com --stdin
+$ ./bin/dmail accounts list
+$ ./bin/dmail status      # shows which backend is in use
 ```
 
 dmail uses the system keyring when it is reachable. Otherwise it falls back to
 `~/.config/dux-mail/credentials`, mode `0600` — **unencrypted**, and announced
-loudly in both the daemon log and `dmail cli status`. See the risk note in
+loudly in both the daemon log and `dmail status`. See the risk note in
 [`docs/ARCH.md`](docs/ARCH.md#the-downgrade-is-loud-by-design).
 
 ## Using a real account
@@ -117,17 +121,17 @@ export DUXMAIL_PASSWORD="$DUXMAIL_TEST_PASSWORD"
 export DUXMAIL_IMAP_HOST="$DUXMAIL_TEST_IMAP_HOST"
 export DUXMAIL_IMAP_PORT="$DUXMAIL_TEST_IMAP_PORT"
 
-./dmail cli inbox --limit 5 --real      # --real: fail loudly, never fall back
-./dmail cli unseen --real               # unread count, no side effects
-./dmail cli message <uid> --real        # body; does not mark the mail read
-./dmail cli inbox --limit 5 --json      # same data as JSON
+./bin/dmail cli inbox --limit 5 --real      # --real: fail loudly, never fall back
+./bin/dmail cli unseen --real               # unread count, no side effects
+./bin/dmail cli message <uid> --real        # body; does not mark the mail read
+./bin/dmail cli inbox --limit 5 --json      # same data as JSON
 ```
 
 Reading never marks a message read. That is a separate, explicit action:
 
 ```sh
-./dmail cli flag <uid> --seen --real    # mark read
-./dmail cli flag <uid> --unread --real  # mark unread again
+./bin/dmail cli flag <uid> --seen --real    # mark read
+./bin/dmail cli flag <uid> --unread --real  # mark unread again
 ```
 
 Verified against a live Alibaba enterprise mailbox: `SELECT INBOX` reported 109
@@ -160,11 +164,11 @@ dmail cli inbox     [--limit N] [--mailbox NAME] [--unseen] [--json]
                     [--demo | --real | --direct]
 dmail cli message   <uid> [--mailbox NAME] [--json] [--demo|--real|--direct]
 dmail cli mailboxes [--json] [--demo|--real|--direct]
-dmail cli status    [--json]        daemon state, credential backend, accounts
+dmail status        [--json]    daemon state, credential backend, accounts
+dmail accounts      [list] [--json]
 dmail cli unseen    [--mailbox NAME] [--json]    unread count (STATUS, cheap)
 dmail cli flag      <uid> --seen|--unread        explicit \Seen change
-dmail cli accounts  [list] [--json]
-dmail cli accounts  set-password <email> --stdin
+dmail accounts      set-password <email> --stdin
 dmail daemon        [--background] [--socket PATH] [--config PATH]
 dmail daemon status | stop
 dmail selftest      [--json] [--no-ipc]

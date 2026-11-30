@@ -1,4 +1,8 @@
-BINARY := dmail
+# Build output goes to bin/ only. Nothing executable may live in the repo root:
+# a stale root-level binary is how people end up testing the wrong build.
+BINDIR := bin
+BINARY := $(BINDIR)/dmail
+
 GO     ?= go
 PREFIX ?= /usr/local
 
@@ -7,6 +11,7 @@ PREFIX ?= /usr/local
 all: check build
 
 build:
+	@mkdir -p $(BINDIR)
 	$(GO) build -trimpath -o $(BINARY) ./cmd/dmail
 
 test:
@@ -44,4 +49,4 @@ install: build
 	install -Dm755 $(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
 
 clean:
-	rm -f $(BINARY)
+	rm -rf $(BINDIR) dmail

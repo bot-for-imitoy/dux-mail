@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -344,6 +345,85 @@ func TestStatusThroughDaemon(t *testing.T) {
 	for _, want := range []string{"daemon:    running", "daemon process", "WARNING", "unencrypted"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestStatusRejectsLooseCredentialsFile locks the end-to-end behaviour: with no
+// daemon running and a 0644 credential file, `dmail status` must report the
+// problem and exit non-zero instead of silently showing "no password".
+func TestStatusRejectsLooseCredentialsFile(t *testing.T) {
+	e := setup(t)
+	credPath := filepath.Join(e.dir, "dux-mail", "credentials")
+	if err := os.Chmod(credPath, 0o644); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(credPath, 0o600) })
+
+	var stdout, stderr bytes.Buffer
+	code := runWith([]string{"status"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("status must fail for a 0644 credential file; output:\n%s", stdout.String())
+	}
+	out := stdout.String() + stderr.String()
+	if !strings.Contains(out, "0644") {
+		t.Errorf("output should name the mode:\n%s", out)
+	}
+	if !strings.Contains(out, "chmod 600") {
+		t.Errorf("output should say how to fix it:\n%s", out)
+	}
+	if strings.Contains(out, e.mail.Pass) {
+		t.Errorf("output leaked the fixture password")
+	}
+
+	// With a correct mode, status succeeds again.
+	if err := os.Chmod(credPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"status"}, &stdout, &stderr); code != 0 {
+		t.Errorf("status should succeed after chmod 600; exit %d:\n%s", code, stdout.String())
+	}
+}
+
+// TestStatusBothSpellings pins the two accepted forms. Documentation uses the
+// top-level one; the `cli status` spelling must keep working as an alias so
+// nobody hits "unknown cli command".
+func TestStatusBothSpellings(t *testing.T) {
+	setup(t)
+
+	for _, args := range [][]string{
+		{"status"},
+		{"cli", "status"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := runWith(args, &stdout, &stderr); code != 0 {
+			t.Errorf("%v failed with %d: %s", args, code, stderr.String())
+			continue
+		}
+		if !strings.Contains(stdout.String(), "dmail status (protocol v") {
+			t.Errorf("%v produced unexpected output:\n%s", args, stdout.String())
+		}
+	}
+}
+
+// TestNoBinaryInRepoRoot guards the discipline that a stale root-level binary
+// is what makes people test the wrong build.
+func TestNoBinaryInRepoRoot(t *testing.T) {
+	root := ".." // cmd/dmail -> repo root
+	for _, name := range []string{"dmail", "dux-mail"} {
+		path := filepath.Join(root, name)
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if !info.IsDir() {
+			t.Errorf("found a build artifact in the repository root: %s "+
+				"(build to bin/ instead; see `make build`)", path)
 		}
 	}
 }

@@ -40,6 +40,11 @@ func runWith(args []string, stdout, stderr io.Writer) int {
 		return cli.Run(args[1:], stdout, stderr)
 	case "selftest":
 		return cli.RunSelfTest(args[1:], stdout, stderr)
+	case "status":
+		// Top-level form: `dmail status` (the `cli status` spelling also works).
+		return cli.RunStatus(args[1:], stdout, stderr)
+	case "accounts":
+		return cli.RunAccounts(args[1:], stdout, stderr)
 	case "daemon":
 		return daemoncmd.Run(args[1:], stdout, stderr)
 	case "ui":
@@ -62,6 +67,8 @@ func rootUsage(w io.Writer) {
 	fmt.Fprint(w, `dmail — dux-mail client
 
 Usage:
+  dmail status [--json] daemon state, credential backend, accounts
+  dmail accounts [list] | set-password <email> --stdin
   dmail cli <command>   headless mail access (inbox, message, mailboxes)
   dmail selftest        end-to-end check against the built-in fake server
   dmail daemon          IMAP/SMTP daemon with Unix-socket IPC

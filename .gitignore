@@ -1,4 +1,6 @@
-# Build artifacts
+# Build artifacts. Nothing executable belongs in the repo root: `bin/` is the
+# only build output directory, and a root-level `dmail` is ignored as a
+# belt-and-braces guard against stale binaries being committed.
 /dmail
 /bin/
 /dist/

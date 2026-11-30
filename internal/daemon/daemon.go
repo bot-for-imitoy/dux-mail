@@ -96,7 +96,7 @@ func (d *Daemon) LogStartup(socketPath string) {
 	d.log.Printf("WARNING: credential store is NOT the system keyring")
 	d.log.Printf("WARNING: %s", be.Warning())
 	d.log.Printf("WARNING: %s", be.Reason)
-	d.log.Printf("WARNING: run `dmail cli status` to see this warning at any time")
+	d.log.Printf("WARNING: run `dmail status` to see this warning at any time")
 }
 
 // session returns a connected client for the account, dialing if needed.

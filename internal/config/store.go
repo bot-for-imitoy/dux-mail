@@ -41,7 +41,7 @@ func (b Backend) Secure() bool { return b.Kind == BackendKeyring }
 // Warning returns the mandatory human-readable notice for a downgraded
 // backend. It returns "" when the backend is the keyring.
 //
-// This string is surfaced in the daemon startup log and in `dmail cli status`
+// This string is surfaced in the daemon startup log and in `dmail status`
 // so that nobody can believe a password is in the keyring when it is not.
 func (b Backend) Warning() string {
 	if b.Secure() {
@@ -50,7 +50,7 @@ func (b Backend) Warning() string {
 	if b.Kind == BackendFile {
 		return fmt.Sprintf(
 			"credentials are stored in a local file, NOT in the keyring: %s "+
-				"(unencrypted, permissions 0600, readable by this user and by root)",
+				"(unencrypted; requires 0600 permissions; readable by this user and by root)",
 			b.Path)
 	}
 	if b.Kind == BackendEnv {
@@ -148,7 +148,7 @@ func OpenSecretStore() (*SecretStore, error) {
 // NewStoreWithBackend builds a store with an explicit backend and lookup.
 //
 // Production code obtains stores from OpenSecretStore; this constructor exists
-// so that tests (and `dmail cli status --explain`) can render and exercise each
+// so that tests (and `dmail status`) can render and exercise each
 // backend deterministically without touching the real keyring.
 func NewStoreWithBackend(b Backend, lookup func(string) (string, error)) *SecretStore {
 	return &SecretStore{backend: b, lookup: lookup}
@@ -413,4 +413,42 @@ func firstLine(s string) string {
 		return strings.TrimSpace(s[:i])
 	}
 	return strings.TrimSpace(s)
+}
+
+// Diagnose reports a problem with the credential store that makes it
+// unusable or unsafe.
+//
+// A missing credential file is not an error: it simply means no password has
+// been stored yet. A file whose mode is looser than 0600 *is* an error, and a
+// malformed file is an error. Callers must surface this rather than treating
+// every failure as "no password".
+func (s *SecretStore) Diagnose() error {
+	if s.backend.Kind != BackendFile {
+		return nil
+	}
+	path := s.backend.Path
+	if path == "" {
+		var err error
+		if path, err = CredentialsPath(); err != nil {
+			return err
+		}
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // nothing stored yet, not a defect
+	}
+	if err != nil {
+		return fmt.Errorf("credential file %s is not readable: %w", path, err)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf(
+			"credential file %s has permissions %04o; refusing to read it. "+
+				"Run `chmod 600 %s` — dmail will not silently read a "+
+				"world- or group-readable password file",
+			path, perm, path)
+	}
+	if _, err := readCredentialFile(path); err != nil {
+		return err
+	}
+	return nil
 }

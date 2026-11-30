@@ -7,6 +7,7 @@ same `internal/` packages:
 |---|---|---|
 | `dmail cli` | headless mail access for scripts and terminals | none |
 | `dmail daemon` | long-lived IMAP/SMTP + cache + IPC server (phase 2) | none |
+| `dmail status` | daemon state, credential backend, accounts | none |
 | `dmail ui` | QML front end, loaded by dux-qt-base (phase 3) | Qt6/qml |
 
 ## Layers
@@ -93,7 +94,7 @@ Falling back to the file is never silent. When the keyring is unavailable:
 
 * the daemon log prints four `WARNING:` lines on every start, naming the file
   path and the reason the keyring was rejected;
-* `dmail cli status` prints a `WARNING: passwords are NOT in the system keyring`
+* `dmail status` prints a `WARNING: passwords are NOT in the system keyring`
   block with the same path and reason, whether or not the daemon is running;
 * `dmail accounts set-password` repeats the warning after a write;
 * the IPC `status` payload carries `credential_secure: false` plus
@@ -127,9 +128,13 @@ implicit-TLS path with a throwaway self-signed certificate.
 pass/fail table; it is the fastest way to confirm a build is healthy.
 
 ```sh
-make selftest     # dial -> login -> SELECT -> FETCH -> MIME, against the fake server
+make build        # -> bin/dmail
+make selftest     # dial -> login -> SELECT -> FETCH -> MIME, plus a real daemon over the socket
 make demo         # the CLI against the fake server
 ```
+
+Build output goes to `bin/` only; the repository root must not contain a
+binary, because a stale `./dmail` there silently becomes the thing under test.
 
 ## Daemon and IPC
 

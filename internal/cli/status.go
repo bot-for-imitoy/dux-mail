@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	app "duxmail/internal/config"
 	"duxmail/internal/ipc"
 )
 
-// RunStatus implements `dmail cli status`: it reports the daemon state, the
+// RunStatus implements `dmail status`: it reports the daemon state, the
 // credential backend (including the loud downgrade notice), and the account
 // inventory. It works with or without a running daemon.
 func RunStatus(args []string, stdout, stderr io.Writer) int {
@@ -60,6 +61,9 @@ func RunStatus(args []string, stdout, stderr io.Writer) int {
 			Reason:  be.Reason,
 			Path:    be.Path,
 		}
+		// A credential file that is world-readable or malformed is a hard
+		// problem, not "no password stored". Report it explicitly.
+		out.CredentialError = errorText(res.Store().Diagnose())
 	}
 
 	if *asJSON {
@@ -71,10 +75,15 @@ func RunStatus(args []string, stdout, stderr io.Writer) int {
 	}
 
 	printStatus(stdout, out)
+	// A credential store that exists but cannot be read is a failure: scripts
+	// must not treat "status" as healthy when passwords are unreadable.
+	if out.CredentialError != "" {
+		return 1
+	}
 	return 0
 }
 
-// StatusReport is the payload of `dmail cli status --json`.
+// StatusReport is the payload of `dmail status --json`.
 type StatusReport struct {
 	ProtocolVersion int                  `json:"protocol_version"`
 	DaemonRunning   bool                 `json:"daemon_running"`
@@ -84,6 +93,9 @@ type StatusReport struct {
 	ConfigError     string               `json:"config_error,omitempty"`
 	Accounts        []app.AccountSummary `json:"accounts,omitempty"`
 	LocalCredential CredentialView       `json:"local_credential"`
+	// CredentialError is non-empty when the credential store exists but is
+	// unusable or unsafe, e.g. a 0644 credential file.
+	CredentialError string `json:"credential_error,omitempty"`
 }
 
 // CredentialView is the credential-store summary shown by status.
@@ -142,6 +154,10 @@ func printStatus(w io.Writer, out StatusReport) {
 		fmt.Fprintf(w, "        that file, or root, can read the passwords in plain text.\n")
 	}
 
+	if out.CredentialError != "" {
+		fmt.Fprintf(w, "\n  ERROR: %s\n", out.CredentialError)
+	}
+
 	if len(out.Accounts) == 0 {
 		fmt.Fprintf(w, "\naccounts:  none configured\n")
 		fmt.Fprintf(w, "           write %s or set DUXMAIL_EMAIL\n", orDash(out.ConfigPath))
@@ -159,6 +175,14 @@ func printStatus(w io.Writer, out StatusReport) {
 		}
 		fmt.Fprintf(w, "  %s %-28s %s:%d  (%s)\n", mark, a.Email, a.IMAPHost, a.IMAPPort, pw)
 	}
+}
+
+// errorText converts an error to a trimmed string, or "" for nil.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return strings.TrimSpace(err.Error())
 }
 
 func orDash(s string) string {

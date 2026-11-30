@@ -376,3 +376,89 @@ func TestAccountsSummaryHidesPasswords(t *testing.T) {
 		t.Error("HasPassword should be true")
 	}
 }
+
+// TestDiagnoseRejectsLoosePermissions locks down the behaviour that matters for
+// `dmail status`: a credential file wider than 0600 must be reported as an
+// error, not silently treated as "no password stored".
+func TestDiagnoseRejectsLoosePermissions(t *testing.T) {
+	dir := isolateConfig(t)
+	path := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(path, []byte("a@example.test = hunter2-example\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStoreWithBackend(
+		Backend{Kind: BackendFile, Path: path},
+		fileLookup(path),
+	)
+
+	err := store.Diagnose()
+	if err == nil {
+		t.Fatal("Diagnose must reject a 0644 credential file")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "0644") {
+		t.Errorf("error should name the actual mode: %v", err)
+	}
+	if !strings.Contains(msg, "chmod 600") {
+		t.Errorf("error should tell the user how to fix it: %v", err)
+	}
+	if strings.Contains(msg, "hunter2-example") {
+		t.Errorf("error leaked the password: %v", err)
+	}
+
+	// The reader must refuse it too, so no code path reads a loose file.
+	if _, err := store.Password("a@example.test"); err == nil {
+		t.Fatal("Password must refuse a loose credential file")
+	}
+
+	// Tightening the mode makes the same store healthy.
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Diagnose(); err != nil {
+		t.Errorf("Diagnose should pass after chmod 600: %v", err)
+	}
+	if pw, err := store.Password("a@example.test"); err != nil || pw != "hunter2-example" {
+		t.Errorf("Password after chmod = %q, %v", pw, err)
+	}
+}
+
+// TestDiagnoseAllowsMissingFile keeps a fresh install quiet.
+func TestDiagnoseAllowsMissingFile(t *testing.T) {
+	dir := isolateConfig(t)
+	store := NewStoreWithBackend(
+		Backend{Kind: BackendFile, Path: filepath.Join(dir, "nope")},
+		func(string) (string, error) { return "", errors.New("missing") },
+	)
+	if err := store.Diagnose(); err != nil {
+		t.Errorf("a missing credential file is not an error: %v", err)
+	}
+}
+
+// TestDiagnoseRejectsMalformedFile catches a corrupt credential file early.
+func TestDiagnoseRejectsMalformedFile(t *testing.T) {
+	dir := isolateConfig(t)
+	path := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(path, []byte("this line has no equals sign\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStoreWithBackend(Backend{Kind: BackendFile, Path: path}, fileLookup(path))
+	if err := store.Diagnose(); err == nil {
+		t.Fatal("Diagnose must reject a malformed credential file")
+	}
+}
+
+// TestDiagnoseIgnoresKeyring keeps the check scoped to the file backend.
+func TestDiagnoseIgnoresKeyring(t *testing.T) {
+	store := NewStoreWithBackend(
+		Backend{Kind: BackendKeyring},
+		func(string) (string, error) { return "pw", nil },
+	)
+	if err := store.Diagnose(); err != nil {
+		t.Errorf("keyring backend needs no file checks: %v", err)
+	}
+}

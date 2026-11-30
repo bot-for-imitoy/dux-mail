@@ -225,12 +225,15 @@ Usage:
   dmail cli message   <uid> [--mailbox INBOX] [--json] [--demo|--real]
   dmail cli mailboxes [--json] [--demo|--real]
   dmail cli selftest  [--json]   end-to-end check against the fake server
-  dmail cli status    [--json]   daemon state, credential backend, accounts
   dmail cli unseen    [--mailbox NAME] [--json]   unread count (no side effects)
   dmail cli flag      <uid> --seen|--unread       explicit \Seen change
   dmail cli accounts  [list] [--json]
   dmail cli accounts  set-password <email> --stdin
   dmail cli help
+
+Top-level equivalents (same behaviour, shorter):
+  dmail status        [--json]   daemon state, credential backend, accounts
+  dmail accounts      [list] | set-password <email> --stdin
 
 Mail source:
   --demo    built-in fake IMAP server (no network, no credentials)
@@ -246,7 +249,7 @@ Real account environment:
 Credential backend:
   The system keyring (Secret Service) is used when reachable. Otherwise dmail
   falls back to a 0600 file, which is UNENCRYPTED, and says so loudly in
-  "dmail cli status" and in the daemon log. Set DUXMAIL_CREDENTIAL_BACKEND=file
+  "dmail status" and in the daemon log. Set DUXMAIL_CREDENTIAL_BACKEND=file
   or =keyring to pin a backend explicitly.
 
 Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 credentials unavailable.
