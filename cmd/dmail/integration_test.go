@@ -524,3 +524,29 @@ func TestUIWithoutAccountStillProducesSnapshot(t *testing.T) {
 		t.Errorf("offline snapshot has %d messages", len(snap.Messages))
 	}
 }
+
+// TestAccountsBothSpellings mirrors the status alias check: the documented
+// top-level form and the `cli accounts` form must behave identically.
+func TestAccountsBothSpellings(t *testing.T) {
+	setup(t)
+
+	var reference string
+	for i, args := range [][]string{
+		{"accounts"},
+		{"cli", "accounts"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := runWith(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v failed with %d: %s", args, code, stderr.String())
+		}
+		got := stdout.String()
+		if i == 0 {
+			reference = got
+			continue
+		}
+		if got != reference {
+			t.Errorf("%v output differs from %v:\n%s\nvs\n%s",
+				args, []string{"accounts"}, got, reference)
+		}
+	}
+}

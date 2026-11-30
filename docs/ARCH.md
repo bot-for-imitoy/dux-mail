@@ -230,7 +230,11 @@ kinds of checks:
 | pixels | `grabImage()` samples the rendered page; a ready inbox must paint ≥5 distinct colours and the theme background must cover >5% of samples |
 
 The pixel checks catch the failure a structural check cannot: a page that
-exists, has the right children, and paints nothing.
+exists, has the right children, and paints nothing. They follow the same
+bivariant rule as the read-only probe above — the assertion is not "the
+screenshot is not black" but "this many distinct colours, with the theme
+background covering this share of samples", so a page that renders the wrong
+thing fails just as loudly as one that renders nothing.
 
 Real-account rendering was verified by generating a snapshot from the live
 mailbox (109 messages, 50 rows in the snapshot) and screenshotting the window
@@ -272,21 +276,59 @@ dmail cli unseen --real               # cheap STATUS-based unread count
 dmail cli message <uid> --real        # body, flags untouched
 ```
 
-### Proving a read has no side effects
+### Verification method: make the difference observable first
 
-An all-read mailbox makes a before/after comparison meaningless (0 unread
-before and after proves nothing). The check therefore toggles one message and
-observes the counter change in both directions:
+The general rule this project follows, learned the hard way on this feature:
+
+> A "nothing changed" result only proves something when a change was possible
+> in the first place.
+
+An all-read mailbox, an empty folder, an idle daemon, a cache that was never
+populated — each of these makes a negative result vacuous. `0 unread before,
+0 unread after` is consistent with "the read did not mark anything" and with
+"the code never ran at all". The check must first *construct* the state where
+the effect would be visible, confirm the probe detects it, and only then
+observe that the operation leaves it untouched.
+
+Concretely, for the read-only guarantee:
+
+1. **Establish a baseline that can move.** Here the live mailbox had 0 unread,
+   which is useless as a control.
+2. **Construct the difference.** Mark one message unread, so the counter *must*
+   rise if the probe works.
+3. **Confirm the probe sees the difference.** `1 unread` proves the counter is
+   live, not stuck at zero.
+4. **Perform the operation under test.** Fetch the body of that message.
+5. **Assert the difference was not destroyed.** Still `1 unread`.
+6. **Restore and confirm the counter moves back.** `0 unread` after marking it
+   read again, closing the loop.
 
 ```console
-$ dmail cli unseen --real                        # 0 unread
-$ dmail cli flag 150 --unread --real             # make one message unread
-$ dmail cli unseen --real                        # 1 unread
+$ dmail cli unseen --real                        # 0 unread   (baseline)
+$ dmail cli flag 150 --unread --real             # construct the difference
+$ dmail cli unseen --real                        # 1 unread   (probe is live)
 $ dmail cli message 150 --real                   # read the body (BODY.PEEK)
-$ dmail cli unseen --real                        # 1 unread  <- unchanged
+$ dmail cli unseen --real                        # 1 unread   (unchanged)
 $ dmail cli flag 150 --seen --real               # restore
-$ dmail cli unseen --real                        # 0 unread
+$ dmail cli unseen --real                        # 0 unread   (loop closed)
 ```
+
+Both directions matter: rising to 1 proves the probe works, staying at 1
+proves the fetch did not touch it, and returning to 0 proves the whole cycle is
+a controlled experiment rather than an accident.
+
+This pattern applies to every future "no side effects" claim:
+
+| Claim | Bivariant experiment |
+|---|---|
+| Fetching does not set `\Seen` | toggle unread → fetch → count unchanged |
+| The cache does not lose mail | seed N, drop entry, re-read, count back to N |
+| Sending does not delete the draft | create draft, send, draft still present |
+| IMAP flag changes are idempotent | set twice, observe one flag |
+
+The unit tests mirror this: `TestUnseenCountReflectsStore` asserts the counter
+rises *and* falls around a `STORE`, so a broken counter fails the test instead
+of silently passing an "unchanged" assertion.
 
 `dmail cli message` never modifies flags. Marking read is a separate, explicit
 `dmail cli flag <uid> --seen`. `UnseenCount` uses `STATUS` rather than a full

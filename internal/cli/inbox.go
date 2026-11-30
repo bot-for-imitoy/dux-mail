@@ -235,6 +235,9 @@ Top-level equivalents (same behaviour, shorter):
   dmail status        [--json]   daemon state, credential backend, accounts
   dmail accounts      [list] | set-password <email> --stdin
 
+  "dmail cli status" and "dmail cli accounts" remain accepted aliases: they
+  forward to the top-level commands, so existing scripts keep working.
+
 Mail source:
   --demo    built-in fake IMAP server (no network, no credentials)
   --real    require DUXMAIL_EMAIL / DUXMAIL_PASSWORD; fail if unavailable
