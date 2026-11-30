@@ -80,7 +80,7 @@ func runIPCChecks(res *SelfTestResult, keepSocket bool) {
 		res.fail("ipc: listen", err)
 		return
 	}
-	srv := &ipc.Server{SocketPath: socketPath, Handle: d.Handle}
+	srv := &ipc.Server{SocketPath: socketPath, Handle: d.Handle, HandleStream: d.HandleStream}
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
@@ -164,6 +164,54 @@ func runIPCChecks(res *SelfTestResult, keepSocket bool) {
 		res.fail("ipc: INBOX protected", fmt.Errorf("unexpected error: %v", err))
 	} else {
 		res.ok("ipc: INBOX protected", "rename refused with a conflict")
+	}
+
+	var dry ipc.DraftSaveData
+	if _, err := client.Call(ipc.MethodDraftSave, ipc.DraftSaveParams{
+		Subject: "selftest draft", Body: "draft body", DryRun: true,
+	}, &dry); err != nil {
+		res.fail("ipc: draft dry-run", errors.New(oneLine(err.Error())))
+	} else if len(dry.Plan) == 0 || !strings.Contains(dry.Plan[0], "APPEND") || dry.Preview == "" {
+		res.fail("ipc: draft dry-run", fmt.Errorf("plan=%v preview=%d bytes", dry.Plan, len(dry.Preview)))
+	} else if strings.Contains(strings.Join(dry.Plan, " "), `\Seen`) {
+		res.fail("ipc: draft dry-run", fmt.Errorf("plan mentions \\Seen"))
+	} else {
+		res.ok("ipc: draft dry-run", "APPEND (\\Draft) plan + rendered message, nothing stored")
+	}
+
+	var saved ipc.DraftSaveData
+	if _, err := client.Call(ipc.MethodDraftSave, ipc.DraftSaveParams{
+		Subject: "selftest draft", Body: "first revision", Confirmed: true,
+	}, &saved); err != nil {
+		res.fail("ipc: draft save", errors.New(oneLine(err.Error())))
+	} else if saved.UID == 0 {
+		res.fail("ipc: draft save", fmt.Errorf("no uid in %+v", saved))
+	} else {
+		var replaced ipc.DraftSaveData
+		if _, err := client.Call(ipc.MethodDraftSave, ipc.DraftSaveParams{
+			Subject: "selftest draft v2", Body: "second revision",
+			UID: saved.UID, MessageID: saved.MessageID, Confirmed: true,
+		}, &replaced); err != nil {
+			res.fail("ipc: draft replace", errors.New(oneLine(err.Error())))
+		} else {
+			var boxes ipc.FoldersListData
+			if _, err := client.Call(ipc.MethodFoldersList, ipc.FoldersListParams{Refresh: true}, &boxes); err != nil {
+				res.fail("ipc: draft replace", errors.New(oneLine(err.Error())))
+			} else {
+				count := uint32(0)
+				for _, folder := range boxes.Folders {
+					if folder.Name == replaced.Mailbox {
+						count = folder.Messages
+					}
+				}
+				if count != 1 {
+					res.fail("ipc: draft replace", fmt.Errorf("%d draft(s) in %q, want 1", count, replaced.Mailbox))
+				} else {
+					res.ok("ipc: draft replace", fmt.Sprintf("uid %d -> %d, exactly 1 draft in %q",
+						saved.UID, replaced.UID, replaced.Mailbox))
+				}
+			}
+		}
 	}
 
 	// Unknown method must produce a structured error, not a dropped connection.

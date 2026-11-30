@@ -234,6 +234,8 @@ dmail cli unseen    [--mailbox NAME] [--json]    unread count (STATUS, cheap)
 dmail cli flag      <uid> --seen|--unread        explicit \Seen change
 dmail cli send      --to ADDR --subject S --body TEXT [--attach F]
                     [--dry-run] [--yes]          send (allowlisted only)
+dmail draft save    --subject S --body TEXT [--to ADDR] [--uid N]
+                    [--dry-run] [--yes]          draft via IMAP APPEND
 dmail accounts      set-password <email> --stdin
 dmail daemon        [--background] [--socket PATH] [--config PATH]
 dmail daemon status | stop
@@ -244,6 +246,11 @@ dmail version
 Mail source resolution: `--demo` → `--direct` → running daemon → direct
 connection → fake server. `--real` makes every failure fatal and prints the
 full provider hint.
+
+Saving a draft (`dmail draft save`) never uses SMTP: it APPENDs the message to
+the drafts mailbox with exactly the `\Draft` flag (never `\Seen`), appends the
+new copy before removing the old one, and needs `--yes` to store anything.
+`--dry-run` prints the IMAP commands and the rendered message.
 
 Folder changes (`folder-create`, `folder-rename`, `folder-delete`) need the
 daemon: it owns the per-account folder cache and the post-rename UIDVALIDITY

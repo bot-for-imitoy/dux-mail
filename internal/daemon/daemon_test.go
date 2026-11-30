@@ -106,7 +106,7 @@ func newFixture(t *testing.T, tweak func(*config.Config)) *fixture {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	srv := &ipc.Server{SocketPath: sock, Handle: d.Handle, Log: log.New(io.Discard, "", 0)}
+	srv := &ipc.Server{SocketPath: sock, Handle: d.Handle, HandleStream: d.HandleStream, Log: log.New(io.Discard, "", 0)}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

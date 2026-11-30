@@ -38,9 +38,10 @@ func Run(opts Options) error {
 	}
 
 	srv := &ipc.Server{
-		SocketPath: socketPath,
-		Log:        opts.Logger,
-		Handle:     d.Handle,
+		SocketPath:   socketPath,
+		Log:          opts.Logger,
+		Handle:       d.Handle,
+		HandleStream: d.HandleStream,
 	}
 
 	errc := make(chan error, 1)

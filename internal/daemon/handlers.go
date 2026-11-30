@@ -39,6 +39,10 @@ func (d *Daemon) Handle(req *ipc.Request) (any, *ipc.Error) {
 		return d.handleFolderRename(req)
 	case ipc.MethodFoldersDelete:
 		return d.handleFolderDelete(req)
+	case ipc.MethodDraftSave:
+		// Reached when a client calls through Handle directly (no subscription
+		// support); the save still works, it just cannot emit draft.saved.
+		return d.handleDraftSave(req, func(string, any) {})
 	case ipc.MethodSend:
 		return d.handleSend(req)
 	case ipc.MethodShutdown:
@@ -51,6 +55,19 @@ func (d *Daemon) Handle(req *ipc.Request) (any, *ipc.Error) {
 			Message: fmt.Sprintf("unknown method %q", req.Method),
 			Hint:    "supported methods: " + joinMethods(),
 		}
+	}
+}
+
+// HandleStream implements ipc.StreamingHandler: methods that may emit progress
+// events are handled here, everything else delegates to Handle. The daemon sets
+// this wherever it sets Handler, so a client that subscribes sees events and a
+// client that does not is unaffected.
+func (d *Daemon) HandleStream(req *ipc.Request, emit ipc.EventEmitter) (any, *ipc.Error) {
+	switch req.Method {
+	case ipc.MethodDraftSave:
+		return d.handleDraftSave(req, emit)
+	default:
+		return d.Handle(req)
 	}
 }
 

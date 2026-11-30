@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -116,7 +117,7 @@ func (e *env) startDaemon(t *testing.T) func() {
 		d.Close()
 		t.Fatalf("listen: %v", err)
 	}
-	srv := &ipc.Server{SocketPath: e.sock, Handle: d.Handle, Log: log.New(io.Discard, "", 0)}
+	srv := &ipc.Server{SocketPath: e.sock, Handle: d.Handle, HandleStream: d.HandleStream, Log: log.New(io.Discard, "", 0)}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -682,4 +683,120 @@ func captureStderr(t *testing.T, fn func()) string {
 	}
 	_ = r.Close()
 	return string(data)
+}
+
+// draftCount asks `dmail cli folders --json` how many messages the drafts
+// mailbox holds, i.e. server truth as the daemon reports it.
+func draftCount(t *testing.T) uint32 {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := runWith([]string{"cli", "folders", "--json", "--refresh"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("folders --json exit = %d, stderr = %s", code, stderr.String())
+	}
+	var listing struct {
+		Folders []struct {
+			Name       string `json:"name"`
+			SpecialUse string `json:"special_use"`
+			Messages   uint32 `json:"messages"`
+		} `json:"folders"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &listing); err != nil {
+		t.Fatalf("folders JSON: %v", err)
+	}
+	for _, f := range listing.Folders {
+		if f.Name == "Drafts" || f.SpecialUse == "drafts" {
+			return f.Messages
+		}
+	}
+	t.Fatal("no Drafts mailbox in the listing")
+	return 0
+}
+
+// TestCLIDraftSaveLifecycle exercises S5.2 through the public entry point:
+// dry run stores nothing, --yes is required, saving twice leaves one draft.
+func TestCLIDraftSaveLifecycle(t *testing.T) {
+	e := setup(t)
+	e.startDaemon(t)
+
+	var stdout, stderr bytes.Buffer
+
+	// Dry run: preview only.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"draft", "save", "--to", e.mail.User,
+		"--subject", "草稿预览", "--body", "第一行\n第二行", "--dry-run"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("dry run exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"APPEND", `(\Draft)`, "nothing was stored", "Subject:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry-run output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `\Seen`) {
+		t.Errorf("dry run must never mention \\Seen:\n%s", out)
+	}
+	if n := draftCount(t); n != 0 {
+		t.Fatalf("dry run stored %d draft(s)", n)
+	}
+
+	// No --yes: refused.
+	msg := captureStderr(t, func() {
+		if code := runWith([]string{"draft", "save", "--subject", "no yes", "--body", "body"},
+			io.Discard, io.Discard); code != 1 {
+			t.Errorf("unconfirmed save exit = %d, want 1", code)
+		}
+	})
+	if !strings.Contains(msg, "confirm") {
+		t.Errorf("refusal should explain confirmation: %q", msg)
+	}
+	if n := draftCount(t); n != 0 {
+		t.Fatalf("refused save stored %d draft(s)", n)
+	}
+
+	// With --yes: stored, one draft.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"draft", "save", "--to", e.mail.User,
+		"--subject", "保存的草稿", "--body", "正文", "--yes"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("save exit = %d, stderr = %s", code, stderr.String())
+	}
+	firstOut := stdout.String()
+	if !strings.Contains(firstOut, "draft saved to") {
+		t.Errorf("save output = %q", firstOut)
+	}
+	if n := draftCount(t); n != 1 {
+		t.Fatalf("drafts = %d after first save, want 1", n)
+	}
+
+	// Extract the UID from 'draft saved to "Drafts" as uid 12'.
+	m := regexp.MustCompile(`as uid (\d+)`).FindStringSubmatch(firstOut)
+	if m == nil {
+		t.Fatalf("could not parse the uid from %q", firstOut)
+	}
+	uid := m[1]
+
+	// Save again replacing that draft: still exactly one draft.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWith([]string{"draft", "save", "--to", e.mail.User,
+		"--subject", "保存的草稿 v2", "--body", "改过的正文",
+		"--uid", uid, "--yes"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("replacement save exit = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "previous copy was removed") {
+		t.Errorf("replacement output = %q", stdout.String())
+	}
+	if n := draftCount(t); n != 1 {
+		t.Fatalf("drafts = %d after replacement, want 1", n)
+	}
+}
+
+// TestCLIDraftSaveRejectsMessageWithNeitherSubjectNorBody pins the input rule.
+func TestCLIDraftSaveRejectsEmptyDraft(t *testing.T) {
+	setup(t)
+	var stderr bytes.Buffer
+	if code := runWith([]string{"draft", "save", "--yes"}, io.Discard, &stderr); code != 2 {
+		t.Errorf("empty draft exit = %d, want 2", code)
+	}
 }

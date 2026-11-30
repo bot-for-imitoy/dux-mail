@@ -50,6 +50,45 @@ type Server struct {
 
 	mu     sync.Mutex
 	closed bool
+
+	// faults lets a test inject a server-side failure at one command, which is
+	// how the "delete the old copy failed" recovery path becomes observable.
+	faults *faults
+}
+
+// faults holds the injectable failures, shared with every session.
+type faults struct {
+	mu          sync.Mutex
+	failExpunge bool
+}
+
+// FailExpunge makes every EXPUNGE/UID EXPUNGE fail until turned off.
+func (s *Server) FailExpunge(on bool) {
+	if s.faults == nil {
+		return
+	}
+	s.faults.mu.Lock()
+	s.faults.failExpunge = on
+	s.faults.mu.Unlock()
+}
+
+func (f *faults) expungeFailing() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.failExpunge
+}
+
+// faultSession wraps the in-memory session so a test can break one command.
+type faultSession struct {
+	imapserver.Session
+	faults *faults
+}
+
+func (s *faultSession) Expunge(w *imapserver.ExpungeWriter, uids *imap.UIDSet) error {
+	if s.faults.expungeFailing() {
+		return fmt.Errorf("testmail: injected EXPUNGE failure")
+	}
+	return s.Session.Expunge(w, uids)
 }
 
 // Start launches a fake IMAP server on a random loopback port, plaintext.
@@ -94,7 +133,22 @@ func StartTLS() (*Server, error) {
 	return start(ln, true)
 }
 
+// StartWithoutUIDPlus launches a fake server that does not advertise UIDPLUS,
+// which is how a client discovers that APPEND cannot report the new UID and
+// must fall back to Message-ID reconciliation.
+func StartWithoutUIDPlus() (*Server, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("testmail: listen: %w", err)
+	}
+	return startWith(ln, false, false)
+}
+
 func start(ln net.Listener, secure bool) (*Server, error) {
+	return startWith(ln, secure, true)
+}
+
+func startWith(ln net.Listener, secure, uidPlus bool) (*Server, error) {
 
 	mem := imapmemserver.New()
 	u := imapmemserver.NewUser(SampleUser, SamplePass)
@@ -121,18 +175,24 @@ func start(ln net.Listener, secure bool) (*Server, error) {
 	}
 	mem.AddUser(u)
 
+	f := &faults{}
 	srv := imapserver.New(&imapserver.Options{
 		NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-			return mem.NewSession(), nil, nil
+			return &faultSession{Session: mem.NewSession(), faults: f}, nil, nil
 		},
 		// Plaintext loopback only: this server never leaves 127.0.0.1.
 		InsecureAuth: true,
-		Caps: imap.CapSet{
-			imap.CapIMAP4rev1:    {},
-			imap.CapIdle:         {},
-			imap.CapUIDPlus:      {},
-			imap.CapLiteralMinus: {},
-		},
+		Caps: func() imap.CapSet {
+			caps := imap.CapSet{
+				imap.CapIMAP4rev1:    {},
+				imap.CapIdle:         {},
+				imap.CapLiteralMinus: {},
+			}
+			if uidPlus {
+				caps[imap.CapUIDPlus] = struct{}{}
+			}
+			return caps
+		}(),
 		Logger: discardLogger{},
 	})
 	go func() { _ = srv.Serve(ln) }()
@@ -146,6 +206,7 @@ func start(ln net.Listener, secure bool) (*Server, error) {
 		srv:    srv,
 		mem:    mem,
 		user:   u,
+		faults: f,
 	}, nil
 }
 

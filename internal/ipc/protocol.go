@@ -397,7 +397,11 @@ type DraftSaveParams struct {
 	// MessageID pins the identity of the draft for idempotent replacement on
 	// servers without UIDPLUS.
 	MessageID string `json:"message_id,omitempty"`
-	DryRun    bool   `json:"dry_run,omitempty"`
+	// Confirmed acknowledges that this draft will appear on the server. Drafts
+	// never reach SMTP, but an unconfirmed save could still surprise a user, so
+	// the daemon requires the same explicit acknowledgement as sending.
+	Confirmed bool `json:"confirmed,omitempty"`
+	DryRun    bool `json:"dry_run,omitempty"`
 }
 
 // DraftSaveData is the payload of draft.save.
@@ -410,7 +414,18 @@ type DraftSaveData struct {
 	// Replaced is true when an older draft was removed after the new one was
 	// stored safely.
 	Replaced bool `json:"replaced"`
-	DryRun   bool `json:"dry_run"`
+	// Plan lists the IMAP commands, in the order they run. APPEND always comes
+	// before the STORE/EXPUNGE of the previous copy.
+	Plan []string `json:"plan,omitempty"`
+	// Preview is the rendered RFC 5322 message, filled only for a dry run.
+	Preview string `json:"preview,omitempty"`
+	// Warning explains a degraded outcome that still stored the draft: the old
+	// copy could not be removed, or the local record could not be written.
+	Warning string `json:"warning,omitempty"`
+	// Reconcile is true when the server has the draft but the local pointer is
+	// stale, so the next save must (and will) find it by Message-ID.
+	Reconcile bool `json:"reconcile,omitempty"`
+	DryRun    bool `json:"dry_run,omitempty"`
 }
 
 // AttachmentDownloadParams fetches one MIME part to disk.

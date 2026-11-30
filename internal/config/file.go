@@ -22,6 +22,10 @@ type Config struct {
 	// wins over the name fallback, so a provider with non-standard folder
 	// names can be corrected without code changes.
 	Folders map[string]*FolderCache `toml:"folders,omitempty"`
+	// Drafts remembers where each account's current draft lives, so a save can
+	// replace it without asking the user for a UID. It is also the record that
+	// a Message-ID reconciliation can rebuild.
+	Drafts map[string]*DraftState `toml:"drafts,omitempty"`
 }
 
 // General holds process-wide settings.

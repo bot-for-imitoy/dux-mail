@@ -41,6 +41,9 @@ func runWith(args []string, stdout, stderr io.Writer) int {
 		return cli.Run(args[1:], stdout, stderr)
 	case "selftest":
 		return cli.RunSelfTest(args[1:], stdout, stderr)
+	case "draft":
+		// Top-level form: `dmail draft save ...`.
+		return cli.RunDraft(args[1:], stdout, stderr)
 	case "status":
 		// Top-level form: `dmail status` (the `cli status` spelling also works).
 		return cli.RunStatus(args[1:], stdout, stderr)
@@ -69,7 +72,8 @@ func rootUsage(w io.Writer) {
 Usage:
   dmail status [--json] daemon state, credential backend, accounts
   dmail accounts [list] | set-password <email> --stdin
-  dmail cli <command>   headless mail access (inbox, message, mailboxes)
+  dmail cli <command>   headless mail access (inbox, message, folders)
+  dmail draft save ...  store a draft via IMAP APPEND (never SMTP)
   dmail selftest        end-to-end check against the built-in fake server
   dmail daemon          IMAP/SMTP daemon with Unix-socket IPC
                         (status | stop | --background)

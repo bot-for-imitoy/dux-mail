@@ -203,6 +203,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return RunFlag(args[1:], stdout, stderr)
 	case "send":
 		return RunSend(args[1:], stdout, stderr)
+	case "draft":
+		return RunDraft(args[1:], stdout, stderr)
 	case "accounts":
 		return RunAccounts(args[1:], stdout, stderr)
 	case "message", "show":
@@ -243,6 +245,8 @@ Usage:
   dmail cli flag      <uid> --seen|--unread       explicit \Seen change
   dmail cli send      --to ADDR --subject S --body TEXT [--attach F]
                       [--dry-run] [--yes]   send mail (allowlisted only)
+  dmail cli draft save [--to A] [--subject S] [--body TEXT]
+                      [--dry-run] [--yes]   store via IMAP APPEND (no SMTP)
   dmail cli accounts  [list] [--json]
   dmail cli accounts  set-password <email> --stdin
   dmail cli help

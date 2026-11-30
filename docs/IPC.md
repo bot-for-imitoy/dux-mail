@@ -87,7 +87,7 @@ connection; only a transport failure does.
 | `auth_failed` | The provider refused the credentials. | IMAP disabled, wrong client password. |
 | `upstream_error` | The mail server or local cache failed. | Network error, refused connection. |
 | `not_found` | The mailbox or UID does not exist. | Stale UID after a delete. |
-| `not_confirmed` | `confirmed` was not true for a real send. | Client skipped acknowledgement. |
+| `not_confirmed` | `confirmed` was not true for a real send or a draft save. | Client skipped acknowledgement. |
 | `send_forbidden` | Recipient outside the send allowlist. | Default allows only the owner. |
 | `conflict` | The operation is refused by policy. | Renaming/deleting `INBOX`; deleting a non-empty mailbox without `confirmed`; a second folder mutation while one is running. |
 | `too_large` | A payload exceeds the configured limit. | An oversized attachment download (phase 5). |
@@ -339,6 +339,58 @@ clients that asked for them. An event carries `event` instead of `id`/`ok`:
 | `attachment.progress` | `attachment.progress` data | `attachment.download` |
 | `attachment.done` | `attachment.done` data | `attachment.download` |
 | `draft.saved` | `draft.saved` data | `draft.save` |
+
+### `draft.save`
+
+Store a draft with IMAP `APPEND`. This method never reaches SMTP: saving and
+sending are separate paths, and only `send` consults the allowlist.
+
+```json
+{"v": 1, "id": "8", "method": "draft.save", "params": {
+  "account": "",
+  "mailbox": "",
+  "uid": 0,
+  "to": ["you@example.test"],
+  "cc": [], "bcc": [],
+  "subject": "草稿：明天再发",
+  "body": "第一行\n第二行\n",
+  "message_id": "",
+  "confirmed": true,
+  "dry_run": false
+}}
+```
+
+```json
+{"v": 1, "id": "8", "ok": true, "data": {
+  "account": "bot@example.test", "mailbox": "Drafts",
+  "uid": 12, "uid_validity": 1728000002,
+  "message_id": "<0c82…@example.test>",
+  "replaced": true,
+  "plan": ["APPEND \"Drafts\" (\\Draft) \"…\" {369}", "UID STORE 11 +FLAGS (\\Deleted)", "UID EXPUNGE 11"],
+  "warning": "", "reconcile": false, "dry_run": false
+}}
+```
+
+Guarantees the daemon enforces:
+
+- **Exactly `\Draft`, never `\Seen`.** A draft marked seen looks sent in most
+  webmail views, which is the confusion this avoids.
+- **Append first, remove the previous copy second.** The old UID (or every copy
+  sharing `message_id`) is deleted only after the new copy is confirmed stored.
+  If that removal fails, the new draft is still there and `warning` says the
+  extra copy remains — recoverable and visible rather than lost.
+- **`confirmed` is required.** `dry_run` needs no confirmation: it returns the
+  IMAP `plan` and the rendered `preview` (RFC 5322, `text/plain; charset=utf-8`)
+  and stores nothing.
+- **Idempotent by UID or Message-ID.** `uid` targets one draft; otherwise the
+  stable `message_id` is searched (`HEADER Message-ID`) and older copies are
+  removed. Without UIDPLUS the UID is learned from that same search.
+- **The local record is advisory.** If `config.toml` cannot be updated after a
+  successful APPEND, the response sets `reconcile: true` and a `warning`; the
+  next save finds the draft by Message-ID, so nothing is lost.
+
+`draft.saved` is emitted to clients that subscribed; its payload mirrors
+`uid`/`uid_validity`/`message_id`/`mailbox`.
 
 ### `send`
 

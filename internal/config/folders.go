@@ -181,3 +181,50 @@ func (c *FolderCache) MailboxNames() []string {
 	sort.Strings(out)
 	return out
 }
+
+// DraftState is the local pointer to one account's current draft.
+//
+// It is advisory: the server is authoritative. When the local record is
+// missing or stale, a save falls back to a Message-ID search and rewrites it,
+// which is why a failed local write cannot lose a draft.
+type DraftState struct {
+	Mailbox     string `toml:"mailbox"`
+	UID         uint32 `toml:"uid,omitempty"`
+	UIDValidity uint32 `toml:"uid_validity,omitempty"`
+	MessageID   string `toml:"message_id"`
+	Updated     string `toml:"updated,omitempty"`
+}
+
+// Draft returns the local draft pointer for account.
+func (r *Resolver) Draft(account string) (DraftState, bool) {
+	key := accountKey(account)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st, ok := r.cfg.Drafts[key]
+	if !ok || st == nil {
+		return DraftState{}, false
+	}
+	return *st, true
+}
+
+// SaveDraft records where the account's current draft lives.
+func (r *Resolver) SaveDraft(account string, st DraftState) error {
+	key := accountKey(account)
+	if key == "" {
+		return fmt.Errorf("save draft state: empty account")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cfg.Drafts == nil {
+		r.cfg.Drafts = map[string]*DraftState{}
+	}
+	copied := st
+	r.cfg.Drafts[key] = &copied
+	if r.path == "" {
+		return nil
+	}
+	if err := r.cfg.Save(r.path); err != nil {
+		return fmt.Errorf("save draft state for %s: %w", key, err)
+	}
+	return nil
+}

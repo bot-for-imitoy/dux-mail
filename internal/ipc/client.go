@@ -54,15 +54,32 @@ func (c *Client) Ping() error {
 //
 // out may be nil; when non-nil it receives the "data" object.
 func (c *Client) Call(method string, params any, out ...any) (json.RawMessage, error) {
+	_, data, err := c.call(method, params, nil, out...)
+	return data, err
+}
+
+// CallWithEvents sends a request that subscribes to events and returns every
+// event the daemon emitted before the response.
+//
+// It is the client half of the subscribe contract: events arrive as
+// unnumbered lines, so the reader must collect them until the response with the
+// matching id shows up.
+func (c *Client) CallWithEvents(method string, params any, subscribe []string, out ...any) ([]Event, json.RawMessage, error) {
+	return c.call(method, params, subscribe, out...)
+}
+
+// call performs one request/response exchange, collecting optional events.
+func (c *Client) call(method string, params any, subscribe []string, out ...any) ([]Event, json.RawMessage, error) {
 	req := Request{
-		V:      Version,
-		ID:     newRequestID(),
-		Method: method,
+		V:         Version,
+		ID:        newRequestID(),
+		Method:    method,
+		Subscribe: subscribe,
 	}
 	if params != nil {
 		raw, err := json.Marshal(params)
 		if err != nil {
-			return nil, fmt.Errorf("encode params for %s: %w", method, err)
+			return nil, nil, fmt.Errorf("encode params for %s: %w", method, err)
 		}
 		req.Params = raw
 	}
@@ -70,54 +87,73 @@ func (c *Client) Call(method string, params any, out ...any) (json.RawMessage, e
 	conn, err := net.DialTimeout("unix", c.socketPath, c.timeout)
 	if err != nil {
 		if isNoDaemon(err) {
-			return nil, ErrDaemonUnavailable
+			return nil, nil, ErrDaemonUnavailable
 		}
-		return nil, fmt.Errorf("connect to %s: %w", c.socketPath, err)
+		return nil, nil, fmt.Errorf("connect to %s: %w", c.socketPath, err)
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(c.timeout))
 
 	line, err := json.Marshal(req)
 	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
+		return nil, nil, fmt.Errorf("encode request: %w", err)
 	}
 	if _, err := conn.Write(append(line, '\n')); err != nil {
-		return nil, fmt.Errorf("send request: %w", err)
+		return nil, nil, fmt.Errorf("send request: %w", err)
 	}
 
 	br := bufio.NewReaderSize(conn, 64<<10)
-	respLine, err := br.ReadBytes('\n')
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
+	var events []Event
+	for {
+		respLine, err := br.ReadBytes('\n')
+		if err != nil {
+			return events, nil, fmt.Errorf("read response: %w", err)
+		}
 
-	var resp Response
-	if err := json.Unmarshal(respLine, &resp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-	if resp.V != Version {
-		return nil, fmt.Errorf("daemon speaks protocol v%d, client speaks v%d", resp.V, Version)
-	}
-	if resp.ID != req.ID {
-		return nil, fmt.Errorf("response id %q does not match request id %q", resp.ID, req.ID)
-	}
-	if !resp.OK {
-		if resp.Error == nil {
-			return nil, &RemoteError{Code: CodeInternal, Message: "daemon reported failure without a code"}
+		// An event line carries "event" and no "id"; everything else is the
+		// response to this request.
+		var probe struct {
+			V     int             `json:"v"`
+			ID    string          `json:"id"`
+			Event string          `json:"event"`
+			Data  json.RawMessage `json:"data"`
 		}
-		return nil, &RemoteError{
-			Code:    resp.Error.Code,
-			Message: resp.Error.Message,
-			Hint:    resp.Error.Hint,
+		if err := json.Unmarshal(respLine, &probe); err != nil {
+			return events, nil, fmt.Errorf("decode response: %w", err)
 		}
-	}
+		if probe.Event != "" && probe.ID == "" {
+			events = append(events, Event{V: probe.V, Event: probe.Event, Data: probe.Data})
+			continue
+		}
 
-	if len(out) > 0 && out[0] != nil {
-		if err := json.Unmarshal(resp.Data, out[0]); err != nil {
-			return resp.Data, fmt.Errorf("decode %s payload: %w", method, err)
+		var resp Response
+		if err := json.Unmarshal(respLine, &resp); err != nil {
+			return events, nil, fmt.Errorf("decode response: %w", err)
 		}
+		if resp.V != Version {
+			return events, nil, fmt.Errorf("daemon speaks protocol v%d, client speaks v%d", resp.V, Version)
+		}
+		if resp.ID != req.ID {
+			return events, nil, fmt.Errorf("response id %q does not match request id %q", resp.ID, req.ID)
+		}
+		if !resp.OK {
+			if resp.Error == nil {
+				return events, nil, &RemoteError{Code: CodeInternal, Message: "daemon reported failure without a code"}
+			}
+			return events, nil, &RemoteError{
+				Code:    resp.Error.Code,
+				Message: resp.Error.Message,
+				Hint:    resp.Error.Hint,
+			}
+		}
+
+		if len(out) > 0 && out[0] != nil {
+			if err := json.Unmarshal(resp.Data, out[0]); err != nil {
+				return events, resp.Data, fmt.Errorf("decode %s payload: %w", method, err)
+			}
+		}
+		return events, resp.Data, nil
 	}
-	return resp.Data, nil
 }
 
 // isNoDaemon reports whether a dial error means "nothing is listening".

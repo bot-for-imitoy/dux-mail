@@ -212,6 +212,46 @@ Folder changes are daemon-only (`dmail cli folder-*` says so when no daemon is
 running): the cache, the UIDVALIDITY comparison and the serialisation all live
 in the daemon, and a direct connection would silently lose all three.
 
+## Drafts (phase 5)
+
+Saving a draft is the first write path that touches a user's own text, so the
+order of operations matters more than the feature.
+
+**Drafts and sending are separate paths.** `draft.save` uses IMAP `APPEND`;
+`send` uses SMTP. They share no code beyond the account resolver. The SMTP
+guard rails (allowlist, `--dry-run`, `--yes`) therefore cannot be bypassed by
+saving a draft, and a draft save cannot accidentally deliver mail.
+
+**The message is plain text, written with go-message.**
+`From/To/Cc/Subject/Date/Message-ID` go through go-message's RFC 2047 encoder,
+so a Chinese subject becomes encoded-words instead of raw UTF-8. The body is a
+single `text/plain; charset=utf-8` part, quoted-printable, which round-trips
+through go-message's parser with the exact text the user typed.
+
+**Exactly `\Draft`, never `\Seen`.** APPEND is called with one flag. A `\Seen`
+draft is indistinguishable from a sent message in most webmail views, which is
+precisely the wrong impression to give.
+
+**Append, then remove.** Replacing a draft appends the new copy, confirms it,
+and only then deletes the old UID (or every copy with the same `Message-ID`).
+The reverse order would delete the old text before the new text exists, so a
+crash or a failed APPEND would lose the draft. With this order, a failed
+removal leaves an extra draft: recoverable, visible in the mailbox, and called
+out in the response's `warning` (the fake server can inject an EXPUNGE failure,
+and a test asserts exactly this).
+
+**Identity has two forms.** UIDPLUS gives `APPENDUID`, so `(uidvalidity, uid)`
+identifies the copy. Servers without UIDPLUS are handled by a stable
+`Message-ID`: the daemon searches `HEADER Message-ID` to find older copies, and
+also rewrites the local pointer. The pointer itself (`config.toml` under
+`[drafts."account"]`) is advisory: if writing it fails after a successful
+APPEND, the response sets `reconcile: true` and the next save repairs itself by
+Message-ID.
+
+**Confirmation.** Storing a draft requires `confirmed`, mirroring sending. A
+dry run needs none and returns both the command plan and the rendered message,
+so `dmail draft save --dry-run` is a real preview rather than a summary.
+
 ## The QML interface
 
 `dmail ui` renders the window. It is a thin QML layer over a JSON snapshot that
