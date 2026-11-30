@@ -20,7 +20,7 @@ func TestRunExitCodes(t *testing.T) {
 		{"help", []string{"help"}, 0},
 		{"version", []string{"version"}, 0},
 		{"unknown", []string{"frobnicate"}, 2},
-		{"daemon not implemented", []string{"daemon"}, 1},
+		{"daemon status without a daemon", []string{"daemon", "status", "--socket", "/nonexistent/dux-mail.sock"}, 1},
 		{"ui not implemented", []string{"ui"}, 1},
 		{"cli help", []string{"cli", "help"}, 0},
 		{"cli unknown", []string{"cli", "frobnicate"}, 2},

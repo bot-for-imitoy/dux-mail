@@ -104,7 +104,7 @@ func TestOpenDemoProducesMessages(t *testing.T) {
 	if len(sess.Notices) == 0 {
 		t.Error("demo session should explain its provenance")
 	}
-	names, err := sess.Client.Mailboxes()
+	names, err := sess.Mailboxes()
 	if err != nil {
 		t.Fatalf("mailboxes: %v", err)
 	}

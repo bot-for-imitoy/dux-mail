@@ -1,0 +1,349 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"duxmail/internal/daemon"
+	"duxmail/internal/ipc"
+	"duxmail/internal/testmail"
+)
+
+// env is a hermetic test environment: temp config dir, a fake IMAP server, and
+// a daemon listening on a temp socket.
+type env struct {
+	dir  string
+	sock string
+	mail *testmail.Server
+}
+
+// setup prepares the environment and returns a cleanup-registered handle.
+//
+// It deliberately goes through the public entry point (runWith) for CLI calls,
+// so these tests cover exactly what a user runs.
+func setup(t *testing.T) *env {
+	t.Helper()
+
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(dir, "run"))
+	t.Setenv("DUXMAIL_CREDENTIAL_BACKEND", "file")
+	for _, k := range []string{
+		"DUXMAIL_EMAIL", "DUXMAIL_PASSWORD", "DUXMAIL_TEST_EMAIL", "DUXMAIL_TEST_PASSWORD",
+		"DUXMAIL_IMAP_HOST", "DUXMAIL_IMAP_PORT", "DUXMAIL_IMAP_SECURITY",
+	} {
+		t.Setenv(k, "")
+	}
+	for _, k := range []string{"DUXMAIL_EMAIL", "DUXMAIL_PASSWORD"} {
+		_ = os.Unsetenv(k)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "run"), 0o700); err != nil {
+		t.Fatalf("mkdir run: %v", err)
+	}
+
+	mailSrv, err := testmail.Start()
+	if err != nil {
+		t.Fatalf("fake mail server: %v", err)
+	}
+	t.Cleanup(func() { mailSrv.Close() })
+	if err := mailSrv.Seed(); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	host, portText, err := net.SplitHostPort(mailSrv.Addr)
+	if err != nil {
+		t.Fatalf("split: %v", err)
+	}
+	port := 0
+	for _, r := range portText {
+		port = port*10 + int(r-'0')
+	}
+
+	cfgDir := filepath.Join(dir, "dux-mail")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatalf("mkdir cfg: %v", err)
+	}
+	cfgPath := filepath.Join(cfgDir, "config.toml")
+	body := fmt.Sprintf(`[general]
+default_account = %q
+poll_interval = 3600
+
+[[accounts]]
+name = "integration"
+email = %q
+imap_host = %q
+imap_port = %d
+imap_security = "none"
+smtp_host = %q
+smtp_port = %d
+smtp_security = "none"
+`, mailSrv.User, mailSrv.User, host, port, host, port)
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	credPath := filepath.Join(cfgDir, "credentials")
+	if err := os.WriteFile(credPath, []byte(mailSrv.User+" = "+mailSrv.Pass+"\n"), 0o600); err != nil {
+		t.Fatalf("write credentials: %v", err)
+	}
+
+	return &env{dir: dir, sock: filepath.Join(dir, "run", "dux-mail", "sock"), mail: mailSrv}
+}
+
+// startDaemon launches an in-process daemon on the env socket.
+func (e *env) startDaemon(t *testing.T) func() {
+	t.Helper()
+
+	d, err := daemon.New(daemon.Options{
+		SocketPath:     e.sock,
+		DisablePolling: true,
+		Logger:         log.New(io.Discard, "", 0),
+	})
+	if err != nil {
+		t.Fatalf("new daemon: %v", err)
+	}
+	ln, err := ipc.Listen(e.sock)
+	if err != nil {
+		d.Close()
+		t.Fatalf("listen: %v", err)
+	}
+	srv := &ipc.Server{SocketPath: e.sock, Handle: d.Handle, Log: log.New(io.Discard, "", 0)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ln)
+	}()
+
+	stop := func() {
+		_ = srv.Close()
+		<-done
+		d.Close()
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+// TestCLIInboxThroughDaemon is acceptance criterion 1: with a daemon running,
+// `dmail cli inbox --limit 3` must be served over IPC.
+func TestCLIInboxThroughDaemon(t *testing.T) {
+	e := setup(t)
+	e.startDaemon(t)
+
+	var stdout, stderr bytes.Buffer
+	code := runWith([]string{"cli", "inbox", "--limit", "3"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "dmail daemon") {
+		t.Errorf("output should say the daemon served it:\n%s", out)
+	}
+	if !strings.Contains(out, "INBOX") {
+		t.Errorf("no INBOX listing:\n%s", out)
+	}
+
+	// Exactly three rows plus the header.
+	var rows int
+	for _, line := range strings.Split(out, "\n") {
+		if len(line) > 2 && line[0] >= '1' && line[0] <= '9' && (line[1] == '*' || line[1] == ' ') {
+			rows++
+		}
+	}
+	if rows != 3 {
+		t.Errorf("--limit 3 rendered %d rows:\n%s", rows, out)
+	}
+}
+
+// TestCLIInboxJSONThroughDaemon checks the JSON source field is "daemon".
+func TestCLIInboxJSONThroughDaemon(t *testing.T) {
+	e := setup(t)
+	e.startDaemon(t)
+
+	var stdout, stderr bytes.Buffer
+	if code := runWith([]string{"cli", "inbox", "--limit", "3", "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	var res struct {
+		Source   string `json:"source"`
+		Mailbox  string `json:"mailbox"`
+		Messages []struct {
+			UID uint32 `json:"uid"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout.String())
+	}
+	if res.Source != "daemon" {
+		t.Errorf("source = %q, want daemon", res.Source)
+	}
+	if len(res.Messages) != 3 {
+		t.Errorf("messages = %d, want 3", len(res.Messages))
+	}
+	for _, m := range res.Messages {
+		if m.UID == 0 {
+			t.Error("uid not populated")
+		}
+	}
+}
+
+// TestCLIFallsBackWhenDaemonAbsent is acceptance criterion 2: with no daemon,
+// the CLI connects directly and says so.
+func TestCLIFallsBackWhenDaemonAbsent(t *testing.T) {
+	setup(t)
+	// No daemon started: the socket path does not exist.
+
+	var stdout, stderr bytes.Buffer
+	code := runWith([]string{"cli", "inbox", "--limit", "2"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "daemon not running") {
+		t.Errorf("expected a fallback notice:\n%s\nstderr:\n%s", out, stderr.String())
+	}
+	if !strings.Contains(out, "INBOX") {
+		t.Errorf("no listing after fallback:\n%s", out)
+	}
+	// The listing must come from the account, not the demo server.
+	if strings.Contains(out, "fake IMAP server") {
+		t.Errorf("fell back to the demo server instead of a direct connection:\n%s", out)
+	}
+}
+
+// TestCLIJSONSourceDirect verifies the JSON provenance for a direct session.
+func TestCLIJSONSourceDirect(t *testing.T) {
+	setup(t)
+
+	var stdout, stderr bytes.Buffer
+	if code := runWith([]string{"cli", "inbox", "--limit", "2", "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	var res struct {
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if res.Source != "env" {
+		t.Errorf("source = %q, want env", res.Source)
+	}
+}
+
+// TestConcurrentCLIRequests is acceptance criterion 3: eight concurrent CLI
+// invocations must not cross-talk.
+func TestConcurrentCLIRequests(t *testing.T) {
+	e := setup(t)
+	e.startDaemon(t)
+
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			limit := 1 + i%3
+			var stdout, stderr bytes.Buffer
+			code := runWith([]string{"cli", "inbox", "--limit", fmt.Sprint(limit), "--json"}, &stdout, &stderr)
+			if code != 0 {
+				errs <- fmt.Errorf("worker %d: exit %d: %s", i, code, stderr.String())
+				return
+			}
+			var res struct {
+				Source   string `json:"source"`
+				Messages []struct {
+					UID uint32 `json:"uid"`
+				} `json:"messages"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+				errs <- fmt.Errorf("worker %d: invalid JSON: %w", i, err)
+				return
+			}
+			if len(res.Messages) > limit {
+				errs <- fmt.Errorf("worker %d: asked for %d, got %d", i, limit, len(res.Messages))
+			}
+			if res.Source != "daemon" {
+				errs <- fmt.Errorf("worker %d: source %q, want daemon", i, res.Source)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
+// TestMissingCredentialsLeakFree is acceptance criterion 4: with credentials
+// missing, the error must not contain a password.
+func TestMissingCredentialsLeakFree(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(dir, "run"))
+	t.Setenv("DUXMAIL_CREDENTIAL_BACKEND", "file")
+	for _, k := range []string{"DUXMAIL_EMAIL", "DUXMAIL_PASSWORD", "DUXMAIL_TEST_EMAIL", "DUXMAIL_TEST_PASSWORD"} {
+		t.Setenv(k, "")
+	}
+	_ = os.Unsetenv("DUXMAIL_EMAIL")
+	_ = os.Unsetenv("DUXMAIL_PASSWORD")
+
+	var stdout, stderr bytes.Buffer
+	code := runWith([]string{"cli", "inbox", "--real"}, &stdout, &stderr)
+	if code != 3 {
+		t.Fatalf("exit = %d, want 3; stderr = %s", code, stderr.String())
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, "credentials unavailable") {
+		t.Errorf("unexpected message: %s", msg)
+	}
+	// Nothing that looks like a secret may appear.
+	for _, bad := range []string{"password=", "passwd", "DUXMAIL_PASSWORD="} {
+		if strings.Contains(msg, bad) {
+			t.Errorf("message looks like it leaks credentials: %s", msg)
+		}
+	}
+}
+
+// TestStatusWithoutDaemon reports the credential downgrade even when nothing
+// is running, so the warning cannot be missed.
+func TestStatusWithoutDaemon(t *testing.T) {
+	setup(t)
+
+	var stdout, stderr bytes.Buffer
+	code := runWith([]string{"cli", "status"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"daemon:    not running", "WARNING", "NOT in the system keyring"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestStatusThroughDaemon checks the daemon half of status.
+func TestStatusThroughDaemon(t *testing.T) {
+	e := setup(t)
+	e.startDaemon(t)
+
+	var stdout, stderr bytes.Buffer
+	if code := runWith([]string{"cli", "status"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{"daemon:    running", "daemon process", "WARNING", "unencrypted"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status output missing %q:\n%s", want, out)
+		}
+	}
+}

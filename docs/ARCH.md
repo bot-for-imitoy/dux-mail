@@ -12,11 +12,14 @@ same `internal/` packages:
 ## Layers
 
 ```
-cmd/dmail            argument parsing and subcommand dispatch
-  internal/cli       CLI presentation: table rendering, JSON, selftest
-  internal/config    account model, env/file loading, secret redaction
-  internal/mail      IMAP transport, MIME parsing, (phase 4) SMTP
-  internal/testmail  in-process fake IMAP server for tests and --demo
+cmd/dmail             argument parsing and subcommand dispatch
+  internal/cli        CLI presentation: table rendering, JSON, selftest, status
+  internal/daemoncmd  `dmail daemon` (run/background/status/stop)
+  internal/daemon     sessions, polling, IPC request handling
+  internal/ipc        protocol types, Unix-socket server and client
+  internal/config     accounts, config.toml, credential store, redaction
+  internal/mail       IMAP transport, MIME parsing, (phase 4) SMTP
+  internal/testmail   in-process fake IMAP server for tests and --demo
 ```
 
 Rules that keep the layers honest:
@@ -28,6 +31,10 @@ Rules that keep the layers honest:
 * `internal/testmail` depends only on the upstream `imapserver` packages. It
   is imported by tests and by `--demo`, so the whole chain is exercised in CI
   without a real mailbox.
+* `internal/ipc` knows nothing about mail: it moves JSON between a socket and a
+  `Handler`. The daemon supplies the handler; the CLI supplies the client.
+* `internal/daemon` never prints to stdout. It logs lifecycle events to its
+  logger and returns structured `ipc.Error` values.
 
 ## Mail source resolution
 
@@ -45,11 +52,61 @@ Case 4 is deliberate: a broken test account must not make `make check` red.
 Data provenance is always visible, both in the table (`#` comment lines) and
 in JSON (`"source": "env" | "demo"`).
 
-## Credentials
+## Configuration and credentials
 
-Phase 1 reads credentials from the environment only. Phase 2 adds
-`~/.config/dux-mail/config.toml` plus a Secret Service chain with a `0600`
-file fallback.
+Accounts come from `~/.config/dux-mail/config.toml` (honouring
+`XDG_CONFIG_HOME`), which never contains a password:
+
+```toml
+[general]
+default_account = "bot@example.com"
+poll_interval = 60
+
+[[accounts]]
+name = "work"
+email = "bot@example.com"
+imap_host = "imap.qiye.aliyun.com"
+imap_port = 993
+imap_security = "ssl"      # ssl | starttls | none
+smtp_host = "smtp.qiye.aliyun.com"
+smtp_port = 465
+smtp_security = "ssl"
+```
+
+Resolution order for the active account: an explicit `--account` key, then
+`DUXMAIL_EMAIL`, then `general.default_account`, then the first account.
+
+### Credential store selection
+
+1. `DUXMAIL_PASSWORD` in the environment, if set.
+2. The system keyring, reached through `secret-tool`, **but only if a probe
+   answers within 4 seconds.** A locked or bus-less keyring is detected at
+   startup instead of at the first login.
+3. The plain file `~/.config/dux-mail/credentials`, mode `0600`.
+
+`DUXMAIL_CREDENTIAL_BACKEND=file|keyring` pins a backend explicitly, which is
+what the tests use to stay hermetic.
+
+### The downgrade is loud, by design
+
+Falling back to the file is never silent. When the keyring is unavailable:
+
+* the daemon log prints four `WARNING:` lines on every start, naming the file
+  path and the reason the keyring was rejected;
+* `dmail cli status` prints a `WARNING: passwords are NOT in the system keyring`
+  block with the same path and reason, whether or not the daemon is running;
+* `dmail accounts set-password` repeats the warning after a write;
+* the IPC `status` payload carries `credential_secure: false` plus
+  `credential_warning`, so a GUI cannot accidentally imply otherwise.
+
+**Risk.** The file is protected only by filesystem permissions. Anyone who can
+read it — the owning user, root, a backup tool, a misconfigured sync client —
+reads the passwords in plain text. It is strictly weaker than the keyring. Use
+it only on a single-user machine with full-disk encryption, and prefer a
+revocable client-specific password over an account password.
+
+The reader refuses a credential file whose mode is looser than `0600` rather
+than silently trusting it.
 
 Nothing in the tree, in logs, or in JSON output contains a password:
 
@@ -73,6 +130,28 @@ pass/fail table; it is the fastest way to confirm a build is healthy.
 make selftest     # dial -> login -> SELECT -> FETCH -> MIME, against the fake server
 make demo         # the CLI against the fake server
 ```
+
+## Daemon and IPC
+
+`dmail daemon` holds one IMAP connection per account, answers IPC requests, and
+polls INBOX for new mail. Connections are reused; a dropped connection is
+re-established once, transparently, before a request fails.
+
+The protocol is documented in `docs/IPC.md`. Two properties matter for
+robustness:
+
+* Every request and response carries `"v": 1`. A mismatch is a structured
+  `version_mismatch` error, not a disconnect.
+* Unknown methods, malformed JSON, and invalid params all return structured
+  errors and leave the connection usable.
+
+`internal/ipc.Client` opens one connection per call. That is what makes eight
+concurrent CLI invocations independent: no multiplexing, no shared reader, no
+chance of one response being delivered to the wrong caller.
+
+Shutdown is requested over IPC (`dmail daemon stop`) or by SIGINT/SIGTERM; the
+socket file is removed on exit. A second daemon refuses to start if the socket
+is already answering, and a stale socket left by a crash is replaced.
 
 ## Reading messages without side effects
 

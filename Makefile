@@ -2,7 +2,7 @@ BINARY := dmail
 GO     ?= go
 PREFIX ?= /usr/local
 
-.PHONY: all build test vet fmt check selftest demo clean install
+.PHONY: all build test vet fmt check selftest demo clean install run-daemon
 
 all: check build
 
@@ -26,9 +26,14 @@ check:
 	$(GO) test ./... -count=1
 
 # selftest runs the full dial -> SELECT -> FETCH -> MIME chain against the
-# built-in fake IMAP server. No network, no credentials.
+# built-in fake IMAP server, then starts a real daemon and exercises the IPC
+# protocol end to end. No network, no credentials.
 selftest: build
 	./$(BINARY) selftest
+
+# run-daemon starts a foreground daemon (Ctrl-C to stop).
+run-daemon: build
+	./$(BINARY) daemon
 
 # demo shows the CLI against the fake server.
 demo: build

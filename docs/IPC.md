@@ -1,0 +1,301 @@
+# dux-mail IPC protocol (v1)
+
+The daemon (`dmail daemon`) and its clients speak a small line-delimited JSON
+protocol over a Unix stream socket.
+
+```text
+$XDG_RUNTIME_DIR/dux-mail/sock          # default
+$TMPDIR/dux-mail-<uid>/sock             # when XDG_RUNTIME_DIR is unset
+```
+
+The socket is created with mode `0600` inside a `0700` directory, so only the
+owning user can connect. There is no authentication beyond that: **never expose
+this socket over a network transport.**
+
+## Framing
+
+One JSON object per line, terminated by `\n`, in both directions. A connection
+carries any number of request/response pairs, sequentially. There is no
+pipelining requirement — clients that want concurrency open more connections,
+which the daemon supports (64 by default).
+
+Lines longer than 1 MiB are refused.
+
+## Version field
+
+Every request and every response carries `"v"`. The current version is **1**.
+
+* Client sends `"v": 1`.
+* Server echoes its own supported version in `"v"`.
+* A request with a missing, lower, or higher `v` is rejected with
+  `version_mismatch` and the connection **stays open**.
+* A client that receives a response with a different `v` than it sent must
+  treat the daemon as incompatible and report it, not retry blindly.
+
+Adding fields is backward compatible; removing or re-typing a field requires a
+version bump.
+
+## Request
+
+```json
+{"v": 1, "id": "r42-1", "method": "list", "params": {"limit": 3}}
+```
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `v` | int | yes | Protocol version. |
+| `id` | string | no | Correlates the response. Echoed verbatim, including on errors. |
+| `method` | string | yes | One of the methods below. |
+| `params` | object | no | Method-specific. |
+
+## Response
+
+Success:
+
+```json
+{"v": 1, "id": "r42-1", "ok": true, "data": { ... }}
+```
+
+Failure:
+
+```json
+{"v": 1, "id": "r42-1", "ok": false, "error": {"code": "unknown_method", "message": "...", "hint": "..."}}
+```
+
+`data` is present exactly when `ok` is true; `error` exactly when it is false.
+`ok: true` with no `data` is valid (no payload).
+
+## Error codes
+
+Errors are **structured and stable**: clients branch on `code`, and show
+`message` plus `hint` to the user. A protocol-level error never closes the
+connection; only a transport failure does.
+
+| Code | Meaning | Typical cause |
+|---|---|---|
+| `bad_request` | Malformed JSON or invalid/missing params. | Missing `method`, `uid` = 0. |
+| `unknown_method` | `method` is not supported. | Typo, or a client newer than the daemon. |
+| `version_mismatch` | Unsupported `v`. | Mixed daemon/client versions. |
+| `no_account` | No account could be resolved. | Empty config, unknown `account` key. |
+| `auth_failed` | The provider refused the credentials. | IMAP disabled, wrong client password. |
+| `upstream_error` | The mail server or local cache failed. | Network error, refused connection. |
+| `not_found` | The mailbox or UID does not exist. | Stale UID after a delete. |
+| `internal_error` | Unexpected daemon failure. | A bug; the daemon stays up. |
+
+`auth_failed` carries a `hint` pointing at the provider's client-access
+settings. Credentials are never included in `message`; account addresses are
+redacted as `b***@example.com` or `*@example.com`.
+
+## Methods
+
+### `ping`
+
+Liveness probe. Requires no account, so it works even when the configuration is
+broken.
+
+Request:
+
+```json
+{"v": 1, "id": "1", "method": "ping"}
+```
+
+Response:
+
+```json
+{"v": 1, "id": "1", "ok": true, "data": {"pong": true, "version": 1, "time": "2026-11-30T18:30:00+08:00"}}
+```
+
+### `status`
+
+Daemon state, account inventory, and — importantly — the active credential
+backend. Clients must surface `credential_warning` whenever
+`credential_secure` is false.
+
+Request:
+
+```json
+{"v": 1, "id": "2", "method": "status"}
+```
+
+Response:
+
+```json
+{
+  "v": 1, "id": "2", "ok": true,
+  "data": {
+    "version": 1,
+    "pid": 4812,
+    "uptime_sec": 137,
+    "socket": "/run/user/1000/dux-mail/sock",
+    "credential_backend": "file",
+    "credential_secure": false,
+    "credential_warning": "credentials are stored in a local file, NOT in the keyring: /home/u/.config/dux-mail/credentials (unencrypted, permissions 0600, readable by this user and by root)",
+    "credential_reason": "no D-Bus session bus (DBUS_SESSION_BUS_ADDRESS is unset)",
+    "credential_path": "/home/u/.config/dux-mail/credentials",
+    "config_path": "/home/u/.config/dux-mail/config.toml",
+    "connected": true,
+    "accounts": [
+      {"email": "b***@example.com", "default": true, "has_password": true, "imap_host": "imap.example.com"}
+    ]
+  }
+}
+```
+
+### `list`
+
+Recent messages, newest first. `limit` means "the N newest by `Date`", not "the
+last N sequence numbers"; the daemon over-fetches and sorts.
+
+Request:
+
+```json
+{"v": 1, "id": "3", "method": "list",
+ "params": {"account": "", "mailbox": "INBOX", "limit": 3, "unseen": false}}
+```
+
+| Param | Type | Default | Meaning |
+|---|---|---|---|
+| `account` | string | default account | E-mail address or account name. |
+| `mailbox` | string | `INBOX` | Mailbox to list. |
+| `limit` | int | 20 | Maximum messages, capped at 500. |
+| `unseen` | bool | false | Only messages without `\Seen`. |
+
+Response:
+
+```json
+{
+  "v": 1, "id": "3", "ok": true,
+  "data": {
+    "mailbox": "INBOX",
+    "total": 4,
+    "source": "daemon",
+    "fetched_at": "2026-11-30T18:30:02+08:00",
+    "messages": [
+      {
+        "uid": 3,
+        "seq": 3,
+        "subject": "HTML only message",
+        "from_name": "王五",
+        "from_addr": "wangwu@example.test",
+        "to": ["bot@example.test"],
+        "date": "2025-11-30T11:05:00+08:00",
+        "size": 296,
+        "flags": null,
+        "seen": false,
+        "has_attachments": false
+      }
+    ]
+  }
+}
+```
+
+`total` is the mailbox size and ignores `limit`. `source` is `"daemon"` for
+daemon-served data.
+
+### `message`
+
+Fetch and parse one message. Uses `BODY.PEEK[]`, so reading does **not** set
+`\Seen`.
+
+Request:
+
+```json
+{"v": 1, "id": "4", "method": "message",
+ "params": {"account": "", "mailbox": "INBOX", "uid": 2}}
+```
+
+`uid` is required and must be non-zero; otherwise `bad_request`.
+
+Response:
+
+```json
+{
+  "v": 1, "id": "4", "ok": true,
+  "data": {
+    "uid": 2,
+    "subject": "带附件的邮件",
+    "from_name": "李四",
+    "from_addr": "lisi@example.test",
+    "date": "2025-11-30T10:45:00+08:00",
+    "message_id": "<sample-2@example.test>",
+    "text": "附件说明：请查收报表。",
+    "html": "",
+    "source": "daemon",
+    "attachments": [
+      {"part": 2, "filename": "report.pdf", "content_type": "application/pdf", "size": 19, "inline": false}
+    ]
+  }
+}
+```
+
+`text` is always populated: an HTML-only message is converted to plain text.
+`html` carries the original HTML when present.
+
+### `mailboxes`
+
+Request:
+
+```json
+{"v": 1, "id": "5", "method": "mailboxes", "params": {"account": ""}}
+```
+
+Response:
+
+```json
+{"v": 1, "id": "5", "ok": true, "data": {"mailboxes": ["Drafts", "INBOX", "Sent", "Trash"]}}
+```
+
+### `shutdown`
+
+Ask the daemon to exit gracefully. The response is sent before shutdown
+completes, so the caller gets a clean acknowledgement. Idempotent.
+
+Request:
+
+```json
+{"v": 1, "id": "6", "method": "shutdown"}
+```
+
+Response:
+
+```json
+{"v": 1, "id": "6", "ok": true, "data": {"bye": true}}
+```
+
+## Error examples
+
+Unknown method — note the connection stays usable:
+
+```json
+{"v": 1, "id": "7", "ok": false,
+ "error": {"code": "unknown_method", "message": "unknown method \"frobnicate\"",
+           "hint": "supported methods: ping, status, list, message, mailboxes, shutdown"}}
+```
+
+Version mismatch:
+
+```json
+{"v": 1, "id": "8", "ok": false,
+ "error": {"code": "version_mismatch", "message": "client speaks v99 but this daemon supports v1",
+           "hint": "upgrade dmail, or restart the daemon after upgrading"}}
+```
+
+Authentication failure, with a provider hint and no secret material:
+
+```json
+{"v": 1, "id": "9", "ok": false,
+ "error": {"code": "auth_failed", "message": "imap login as b***@example.com: imap: NO LOGIN failed.",
+           "hint": "enable IMAP/SMTP in the provider's webmail settings, or create a client-specific password"}}
+```
+
+## Client behaviour
+
+`internal/ipc.Client` implements the rules above:
+
+* one connection per call, so concurrent calls cannot interleave
+* request IDs are generated and verified; a mismatched ID is an error
+* `ErrDaemonUnavailable` distinguishes "no daemon" from "daemon said no"
+* `RawCall` exists for protocol tests that need to send malformed traffic
+
+CLI resolution order: `--demo` → `--direct` → running daemon → direct
+connection → fake server. See `docs/ARCH.md`.

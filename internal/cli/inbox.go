@@ -3,43 +3,56 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"strings"
 	"time"
 
+	"duxmail/internal/ipc"
 	"duxmail/internal/mail"
 )
 
 // SourceFlags is the shared "where does mail come from" flag group.
 type SourceFlags struct {
-	Demo bool
-	Real bool
+	Demo   bool
+	Real   bool
+	Direct bool
+	NoIPC  bool
 }
 
 // Bind registers the source flags on fs.
 func (s *SourceFlags) Bind(fs *flag.FlagSet) {
 	fs.BoolVar(&s.Demo, "demo", false, "use the built-in fake IMAP server (no network, no credentials)")
-	fs.BoolVar(&s.Real, "real", false, "require a real account from DUXMAIL_EMAIL/DUXMAIL_PASSWORD; fail instead of falling back")
+	fs.BoolVar(&s.Real, "real", false, "require a real account; fail instead of falling back to the fake server")
+	fs.BoolVar(&s.Direct, "direct", false, "skip the daemon and connect straight to the IMAP server")
+	fs.BoolVar(&s.NoIPC, "no-ipc", false, "alias for --direct")
 }
 
 // Open resolves which mail source to use and connects.
 //
 // Resolution order:
-//  1. --demo             -> fake server, always.
-//  2. --real             -> environment account, errors are fatal.
-//  3. credentials present -> try the real account; if it fails, print the
-//     redacted reason, announce the skip, and fall back to the fake server.
-//  4. no credentials      -> fake server, with a notice.
+//  1. --demo                 -> fake server, always.
+//  2. --direct / --no-ipc    -> connect straight to the account, never the daemon.
+//  3. daemon running         -> use it (this is the normal path).
+//  4. daemon absent          -> connect directly, and say so.
+//  5. no usable account      -> fake server, and say so.
 //
-// Branch 3 is what keeps `dmail cli inbox` usable while the test account is
-// known-broken: the command still succeeds and prints real-shaped output.
+// With --real every failure is fatal and the full provider hint is printed.
+// Without it, the command degrades to the next source so that a broken test
+// account never breaks `make check`.
 func (s *SourceFlags) Open(w io.Writer) (*Session, int) {
-	if s.Demo && s.Real {
-		fmt.Fprintln(w, "flags: --demo and --real are mutually exclusive")
+	if s.Demo && (s.Real || s.Direct || s.NoIPC) {
+		fmt.Fprintln(w, "flags: --demo cannot be combined with --real/--direct")
 		return nil, 2
 	}
+	if s.Real && (s.Direct || s.NoIPC) {
+		fmt.Fprintln(w, "flags: --real cannot be combined with --direct")
+		return nil, 2
+	}
+	direct := s.Direct || s.NoIPC
+
 	if s.Demo {
 		sess, err := OpenDemo()
 		if err != nil {
@@ -48,9 +61,25 @@ func (s *SourceFlags) Open(w io.Writer) (*Session, int) {
 		}
 		return sess, 0
 	}
+
+	if !direct {
+		sess, err := OpenDaemon()
+		switch {
+		case err == nil:
+			return sess, 0
+		case !errors.Is(err, ipc.ErrDaemonUnavailable):
+			// A live daemon answered with something unexpected.
+			if s.Real {
+				Fail("daemon", err)
+				return nil, 1
+			}
+			fmt.Fprintf(w, "daemon error, falling back to a direct connection: %s\n", errHint(err))
+		}
+	}
+
 	if !CredentialsPresent() {
 		if s.Real {
-			fmt.Fprintln(w, "credentials unavailable: set DUXMAIL_EMAIL and DUXMAIL_PASSWORD")
+			fmt.Fprintln(w, "credentials unavailable: set DUXMAIL_EMAIL and DUXMAIL_PASSWORD, or write config.toml")
 			return nil, 3
 		}
 		fmt.Fprintln(w, "credentials unavailable, skipping the real account")
@@ -62,17 +91,16 @@ func (s *SourceFlags) Open(w io.Writer) (*Session, int) {
 		return sess, 0
 	}
 
-	sess, err := OpenEnv()
+	sess, err := OpenDirect()
 	if err != nil {
 		if s.Real {
 			Fail("connect", err)
 			return nil, 1
 		}
-		// Credentials are present but the provider refused them. Report a
-		// one-line redacted reason, then continue against the fake server so
-		// the command stays useful and still exits 0. The full provider hint
-		// is reserved for --real, where the caller asked to diagnose.
-		fmt.Fprintln(w, "credentials unavailable, skipping the real account")
+		// Credentials are present but unusable. Report a one-line redacted
+		// reason, then continue against the fake server. The full provider
+		// hint is reserved for --real, where the caller asked to diagnose.
+		fmt.Fprintln(w, "credentials unusable, skipping the real account")
 		fmt.Fprintf(w, "  reason: %s\n", oneLine(err.Error()))
 		demoSess, demoErr := OpenDemo()
 		if demoErr != nil {
@@ -82,6 +110,9 @@ func (s *SourceFlags) Open(w io.Writer) (*Session, int) {
 		demoSess.Notices = append(demoSess.Notices,
 			"live check skipped; the listing below comes from the fake server")
 		return demoSess, 0
+	}
+	if !direct {
+		sess.Notices = append(sess.Notices, noticeDirect)
 	}
 	return sess, 0
 }
@@ -106,6 +137,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return cmdInbox(args[1:], stdout, stderr)
 	case "selftest":
 		return RunSelfTest(args[1:], stdout, stderr)
+	case "status":
+		return RunStatus(args[1:], stdout, stderr)
+	case "accounts":
+		return RunAccounts(args[1:], stdout, stderr)
 	case "message", "show":
 		return cmdMessage(args[1:], stdout, stderr)
 	case "mailboxes", "folders":
@@ -128,6 +163,9 @@ Usage:
   dmail cli message   <uid> [--mailbox INBOX] [--json] [--demo|--real]
   dmail cli mailboxes [--json] [--demo|--real]
   dmail cli selftest  [--json]   end-to-end check against the fake server
+  dmail cli status    [--json]   daemon state, credential backend, accounts
+  dmail cli accounts  [list] [--json]
+  dmail cli accounts  set-password <email> --stdin
   dmail cli help
 
 Mail source:
@@ -141,11 +179,22 @@ Real account environment:
   DUXMAIL_SMTP_HOST / DUXMAIL_SMTP_PORT
   DUXMAIL_TLS_INSECURE=1   skip certificate verification (local test only)
 
+Credential backend:
+  The system keyring (Secret Service) is used when reachable. Otherwise dmail
+  falls back to a 0600 file, which is UNENCRYPTED, and says so loudly in
+  "dmail cli status" and in the daemon log. Set DUXMAIL_CREDENTIAL_BACKEND=file
+  or =keyring to pin a backend explicitly.
+
 Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 credentials unavailable.
 `)
 }
 
 func cmdInbox(args []string, stdout, stderr io.Writer) int {
+	return runInbox(args, stdout, stderr)
+}
+
+// runInbox implements `dmail cli inbox`.
+func runInbox(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	limit := fs.Int("limit", 5, "maximum number of messages to list")
@@ -164,7 +213,7 @@ func cmdInbox(args []string, stdout, stderr io.Writer) int {
 	}
 	defer sess.Close()
 
-	res, err := sess.Client.List(mail.ListOptions{Mailbox: *mailbox, Limit: *limit, Unseen: *unseen})
+	res, err := sess.List(mail.ListOptions{Mailbox: *mailbox, Limit: *limit, Unseen: *unseen})
 	if err != nil {
 		Fail("inbox", err)
 		return 1
@@ -228,7 +277,7 @@ func cmdMessage(args []string, stdout, stderr io.Writer) int {
 	}
 	defer sess.Close()
 
-	msg, err := sess.Client.FetchMessage(*mailbox, uid)
+	msg, err := sess.FetchMessage(*mailbox, uid)
 	if err != nil {
 		Fail("message", err)
 		return 1
@@ -284,7 +333,7 @@ func cmdMailboxes(args []string, stdout, stderr io.Writer) int {
 	}
 	defer sess.Close()
 
-	names, err := sess.Client.Mailboxes()
+	names, err := sess.Mailboxes()
 	if err != nil {
 		Fail("mailboxes", err)
 		return 1

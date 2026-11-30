@@ -36,12 +36,14 @@ func (r *SelfTestResult) fail(name string, err error) {
 	r.Failed++
 }
 
-// RunSelfTest exercises the full chain against the fake server:
-// dial -> login -> SELECT -> FETCH summaries -> FETCH body -> MIME parse.
+// RunSelfTest exercises the full chain against the fake server, then checks
+// the daemon IPC path end to end (start daemon -> list through IPC -> stop).
 func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("selftest", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "emit machine-readable JSON")
+	skipIPC := fs.Bool("no-ipc", false, "skip the daemon IPC checks")
+	keepSocket := fs.Bool("keep-socket", false, "leave the test daemon socket behind for inspection")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -63,7 +65,7 @@ func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 	}
 	res.ok("SELECT INBOX", "ok")
 
-	list, err := sess.Client.List(mail.ListOptions{Limit: 5})
+	list, err := sess.List(mail.ListOptions{Limit: 5})
 	if err != nil {
 		res.fail("FETCH summaries", err)
 		return report(res, *asJSON, stdout, stderr, start)
@@ -83,12 +85,13 @@ func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if plain == nil || attached == nil || html == nil {
-		res.fail("classify sample messages", fmt.Errorf("plain=%v attached=%v html=%v", plain != nil, attached != nil, html != nil))
+		res.fail("classify sample messages",
+			fmt.Errorf("plain=%v attached=%v html=%v", plain != nil, attached != nil, html != nil))
 		return report(res, *asJSON, stdout, stderr, start)
 	}
 	res.ok("classify sample messages", "plain, attachment and HTML samples found")
 
-	body, err := sess.Client.FetchMessage("INBOX", plain.UID)
+	body, err := sess.FetchMessage("INBOX", plain.UID)
 	if err != nil {
 		res.fail("FETCH body", err)
 		return report(res, *asJSON, stdout, stderr, start)
@@ -99,7 +102,7 @@ func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 		res.ok("MIME plain body", fmt.Sprintf("%d bytes, subject %q", len(body.Text), body.Subject))
 	}
 
-	withAtt, err := sess.Client.FetchMessage("INBOX", attached.UID)
+	withAtt, err := sess.FetchMessage("INBOX", attached.UID)
 	if err != nil {
 		res.fail("MIME attachment", err)
 		return report(res, *asJSON, stdout, stderr, start)
@@ -111,11 +114,12 @@ func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 		res.ok("MIME attachment", fmt.Sprintf("%s (%s, %d bytes)", a.Filename, a.ContentType, a.Size))
 	}
 
-	htmlish, err := sess.Client.FetchMessage("INBOX", html.UID)
+	htmlish, err := sess.FetchMessage("INBOX", html.UID)
 	if err != nil {
 		res.fail("MIME html fallback", err)
 	} else if htmlish.HTML == "" || htmlish.Text == "" {
-		res.fail("MIME html fallback", fmt.Errorf("html=%d bytes text=%d bytes", len(htmlish.HTML), len(htmlish.Text)))
+		res.fail("MIME html fallback",
+			fmt.Errorf("html=%d bytes text=%d bytes", len(htmlish.HTML), len(htmlish.Text)))
 	} else {
 		res.ok("MIME html fallback", fmt.Sprintf("%d bytes html -> %d bytes text", len(htmlish.HTML), len(htmlish.Text)))
 	}
@@ -123,7 +127,7 @@ func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 	if err := sess.Client.MarkSeen("INBOX", html.UID); err != nil {
 		res.fail("STORE \\Seen", err)
 	} else {
-		unseen, lerr := sess.Client.List(mail.ListOptions{Limit: 10, Unseen: true})
+		unseen, lerr := sess.List(mail.ListOptions{Limit: 10, Unseen: true})
 		if lerr != nil {
 			res.fail("SEARCH unseen", lerr)
 		} else if len(unseen.Messages) != int(list.Total)-1 {
@@ -133,13 +137,17 @@ func RunSelfTest(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	boxes, err := sess.Client.Mailboxes()
+	boxes, err := sess.Mailboxes()
 	if err != nil {
 		res.fail("LIST mailboxes", err)
 	} else if len(boxes) < 4 {
 		res.fail("LIST mailboxes", fmt.Errorf("only %d mailbox(es): %v", len(boxes), boxes))
 	} else {
 		res.ok("LIST mailboxes", strings.Join(boxes, ", "))
+	}
+
+	if !*skipIPC {
+		runIPCChecks(res, *keepSocket)
 	}
 
 	return report(res, *asJSON, stdout, stderr, start)
