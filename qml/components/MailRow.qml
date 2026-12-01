@@ -1,7 +1,8 @@
-// MailRow — one line of the inbox list.
+// MailRow — one M3 list row.
 //
-// Columns: unread dot, sender, subject, attachment mark, relative date.
-// Colours come exclusively from DuxTheme.
+// Hierarchy comes from container tint and shape, never from a 1px border:
+// selected rows use secondaryContainer, unread rows sit one container level
+// above the page, and the row itself is rounded (cornerMedium).
 import QtQuick
 import ".."
 
@@ -14,19 +15,27 @@ Rectangle {
     signal clicked(int uid)
 
     readonly property bool unread: message && message.seen === false
+    readonly property color rowText: selected ? DuxTheme.m3.onSecondaryContainer
+                                              : DuxTheme.m3.onSurface
 
+    // M3 list rows are at least 56dp tall with 16dp horizontal padding.
     height: DuxTheme.rowHeight
-    color: selected ? DuxTheme.accent
-                    : (unread ? DuxTheme.surfaceAlt
-                              : (hovered ? DuxTheme.surfaceHover : "transparent"))
-    // A left accent bar marks unread rows without shifting the layout.
+    radius: DuxTheme.cornerMedium
+    color: selected ? DuxTheme.secondaryContainer
+                    : (unread ? DuxTheme.surfaceContainerHigh
+                              : (hovered ? DuxTheme.surfaceContainerHighest : "transparent"))
+
+    // A slim accent bar, not a border: it marks unread rows without shifting text.
     Rectangle {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: 2
+        anchors.topMargin: DuxTheme.spacing16
+        anchors.bottomMargin: DuxTheme.spacing16
+        width: 3
+        radius: 2
         visible: root.unread && !root.selected
-        color: DuxTheme.unread
+        color: DuxTheme.primary
     }
 
     MouseArea {
@@ -39,20 +48,20 @@ Rectangle {
 
     Item {
         anchors.fill: parent
-        anchors.leftMargin: DuxTheme.spacingM + 4
-        anchors.rightMargin: DuxTheme.spacingM
+        anchors.leftMargin: DuxTheme.spacing16 + 4
+        anchors.rightMargin: DuxTheme.spacing16
 
         Text {
             id: sender
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(112, parent.width * 0.28)
-            text: root.message ? DuxTheme.elide(root.message.from, 10) : ""
-            color: root.selected ? DuxTheme.accentText
-                                 : (root.unread ? DuxTheme.text : DuxTheme.textMuted)
+            width: Math.min(136, parent.width * 0.28)
+            text: root.message ? DuxTheme.elide(root.message.from, 12) : ""
+            color: root.selected ? DuxTheme.m3.onSecondaryContainer
+                                 : DuxTheme.m3.onSurfaceVariant
             font.family: DuxTheme.fontFamily
-            font.pixelSize: DuxTheme.fontS
-            font.weight: root.unread ? Font.DemiBold : Font.Normal
+            font.pixelSize: DuxTheme.fontLabelLarge
+            font.weight: root.unread ? DuxTheme.weightMedium : DuxTheme.weightRegular
             elide: Text.ElideRight
         }
 
@@ -60,11 +69,12 @@ Rectangle {
             id: date
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            width: 44
+            width: 48
             text: root.message ? DuxTheme.shortDate(root.message.date) : ""
-            color: root.selected ? DuxTheme.accentText : DuxTheme.textFaint
+            color: root.selected ? DuxTheme.m3.onSecondaryContainer : DuxTheme.outline
             font.family: DuxTheme.fontFamily
-            font.pixelSize: DuxTheme.fontS
+            font.pixelSize: DuxTheme.fontLabelSmall
+            font.weight: DuxTheme.weightRegular
             horizontalAlignment: Text.AlignRight
             elide: Text.ElideRight
         }
@@ -72,27 +82,26 @@ Rectangle {
         Text {
             id: attach
             anchors.right: date.left
-            anchors.rightMargin: DuxTheme.spacingS
+            anchors.rightMargin: DuxTheme.spacing8
             anchors.verticalCenter: parent.verticalCenter
             visible: root.message && root.message.hasAttachments
             text: "📎"
-            color: root.selected ? DuxTheme.accentText : DuxTheme.textMuted
-            font.pixelSize: DuxTheme.fontS
+            color: root.selected ? DuxTheme.m3.onSecondaryContainer : DuxTheme.m3.onSurfaceVariant
+            font.pixelSize: DuxTheme.fontLabelSmall
         }
 
         Text {
             id: subject
             anchors.left: sender.right
-            anchors.leftMargin: DuxTheme.spacingM
+            anchors.leftMargin: DuxTheme.spacing16
             anchors.right: attach.visible ? attach.left : date.left
-            anchors.rightMargin: DuxTheme.spacingM
+            anchors.rightMargin: DuxTheme.spacing12
             anchors.verticalCenter: parent.verticalCenter
             text: root.message ? root.message.subject : ""
-            color: root.selected ? DuxTheme.accentText
-                                 : (root.unread ? DuxTheme.text : DuxTheme.textMuted)
+            color: root.rowText
             font.family: DuxTheme.fontFamily
-            font.pixelSize: DuxTheme.fontS
-            font.weight: root.unread ? Font.DemiBold : Font.Normal
+            font.pixelSize: DuxTheme.fontBodyMedium
+            font.weight: root.unread ? DuxTheme.weightMedium : DuxTheme.weightRegular
             elide: Text.ElideRight
         }
     }
