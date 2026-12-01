@@ -107,9 +107,22 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	qmlPath := fs.String("qml", "", "QML entry point (default <repo>/qml/Main.qml)")
 	themePath := fs.String("theme", "", "palette JSON (default $XDG_CONFIG_HOME/dux-mail/theme.json)")
 	limit := fs.Int("limit", 50, "messages to put in the snapshot")
+	renderer := fs.String("renderer", rendererAuto, "which QML runtime: auto, duxqt, qml6, host (see --help)")
 	var src cli.SourceFlags
 	src.Bind(fs) // provides --demo / --real / --direct
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "usage: dmail ui [options]\n\nOptions:\n")
+		fs.PrintDefaults()
+		fmt.Fprintf(fs.Output(), "\n%s\n", rendererHelp)
+	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if err := validateRenderer(*renderer); err != nil {
+		fmt.Fprintf(stderr, "ui: %v\n\n%s\n", err, rendererHelp)
 		return 2
 	}
 	demo := src.Demo
@@ -177,7 +190,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	return Launch(entry, path, stdout, stderr)
+	return Launch(entry, path, *renderer, stdout, stderr)
 }
 
 // BuildSnapshot gathers the mail state for the UI.
@@ -477,43 +490,46 @@ func demoMessages() []SnapMessage {
 // never run inside a Go test binary.
 var Launch = launch
 
-// launch runs the QML window.
-//
-// When this binary was built with -tags duxqt, the dux-qt-base runtime is
-// linked in and dqb_main runs in this process: there is no separate executable
-// to exec. Otherwise the plain qml6 runtime is used.
-func launch(entry, snapshot string, stdout, stderr io.Writer) int {
-	if version, revision, ok := duxQtInfo(); ok {
-		wrapper, werr := writeQuickshellConfig(entry, snapshot)
-		if werr != nil {
-			fmt.Fprintf(stderr, "ui: prepare dux-qt-base config: %v; falling back to qml6\n", werr)
-		} else {
-			// Qt6 refuses XMLHttpRequest against file:// unless this is set; the
-			// QML layer reads its snapshot that way in both runtimes.
-			_ = os.Setenv("QML_XHR_ALLOW_FILE_READ", "1")
-			fmt.Fprintf(stdout, "ui: rendering %s with dux-qt-base %s (%s)\n", entry, version, revision)
-			fmt.Fprintf(stdout, "ui: snapshot %s\n", snapshot)
-			fmt.Fprintf(stdout, "ui: quickshell config %s\n", wrapper)
-			return runDuxQt(duxQtArgv("dmail", wrapper))
+// validateRenderer rejects unknown modes before any work is done, so
+// `--renderer=bogus` is a usage error rather than a silent fallback.
+func validateRenderer(mode string) error {
+	for _, v := range rendererValues() {
+		if mode == v {
+			return nil
 		}
 	}
+	return fmt.Errorf("%w: %q; valid values: %s", errUnknownRenderer, mode, strings.Join(rendererValues(), ", "))
+}
 
-	// A host such as dux-shell or the quickshell package exposes a `qs`-style
-	// executable. It is optional: the in-process runtime above needs no host,
-	// and the qml6 fallback needs neither.
-	if cmd, name := renderDuxHost(entry, snapshot); cmd != nil {
-		return runWindow(cmd, name, entry, snapshot, stdout, stderr)
-	}
-
-	cmd, name := renderCommand(entry, snapshot)
-	if cmd == nil {
-		fmt.Fprintln(stderr, "ui: no QML runtime found.")
-		fmt.Fprintln(stderr, "ui: install qt6-declarative (qml runtime), or rebuild dmail with -tags duxqt.")
+// launch resolves the renderer and runs the window.
+//
+// The banner is deliberate: `renderer=<kind> (auto|forced) · <detail>` makes it
+// obvious which runtime was used and whether the user asked for it, which is
+// what makes A/B renderer debugging possible at all.
+func launch(entry, snapshot, mode string, stdout, stderr io.Writer) int {
+	plan, err := planRenderer(entry, snapshot, mode)
+	if err != nil {
+		fmt.Fprintf(stderr, "ui: renderer=%s: %v\n", mode, err)
 		fmt.Fprintf(stderr, "ui: the snapshot is still available at %s\n", snapshot)
 		return 1
 	}
 
-	return runWindow(cmd, name, entry, snapshot, stdout, stderr)
+	how := "auto"
+	if mode != rendererAuto {
+		how = "forced"
+	}
+	fmt.Fprintf(stdout, "ui: renderer=%s (%s) · %s\n", plan.kind, how, plan.detail)
+
+	if plan.kind == rendererDuxQt {
+		// Qt6 refuses XMLHttpRequest against file:// unless this is set; the QML
+		// layer reads its snapshot that way in both runtimes.
+		_ = os.Setenv("QML_XHR_ALLOW_FILE_READ", "1")
+		fmt.Fprintf(stdout, "ui: rendering %s with %s\n", entry, plan.detail)
+		fmt.Fprintf(stdout, "ui: snapshot %s\n", snapshot)
+		fmt.Fprintf(stdout, "ui: quickshell config %s\n", plan.config)
+		return runDuxQt(duxQtArgv("dmail", plan.config))
+	}
+	return runWindow(plan.cmd, plan.kind, entry, snapshot, stdout, stderr)
 }
 
 // runWindow executes an external QML host with the snapshot environment.

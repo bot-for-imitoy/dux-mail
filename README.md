@@ -254,6 +254,26 @@ Runtime dependencies: `dux-qt-base` (Quickshell 0.4.75 as a shared library; the
 `qt6-declarative` for the `qml6` fallback. The desktop entry uses
 `Exec=dmail ui`.
 
+### Choosing the renderer
+
+`dmail ui --renderer=<mode>` selects the QML runtime explicitly:
+
+```
+--renderer=auto     # default: duxqt, then an external host, then qml6
+--renderer=duxqt    # in-process dux-qt-base; fails if the binary was built without -tags duxqt
+--renderer=qml6     # force the plain qml6 runtime
+--renderer=host     # force an external dux-qt-base/qs host
+```
+
+The startup banner states which runtime was used and why:
+`ui: renderer=duxqt (forced) · dux-qt-base 0.4.75 (v0.4.75)`. `auto` never fails
+while some runtime exists; every forced mode fails loudly instead of falling
+back, so a renderer problem cannot hide behind a silent substitution.
+
+Why it exists: A/B rendering problems (same QML, two renderers, difference is
+the renderer), headless tests on machines without `dux-qt-base`
+(`--renderer=qml6`), and future backends without changing the command line.
+
 ### Theme (matugen)
 
 `dmail ui` applies a palette from `$XDG_CONFIG_HOME/dux-mail/theme.json`
@@ -343,3 +363,11 @@ internal/mail         IMAP transport and MIME parsing
 internal/testmail     in-process fake IMAP server
 docs/                 ARCH.md (layering), IPC.md (protocol)
 ```
+
+## License
+
+dux-mail is licensed under **LGPL-3.0-only**, matching the upstream
+`dux-qt-base` runtime it links when built with `-tags duxqt`. LGPL-3.0 is an
+additional permission layered on GPL-3.0, so both texts ship:
+`/usr/share/licenses/dux-mail/LICENSE` (LGPL-3.0) and
+`/usr/share/licenses/dux-mail/LICENSE-GPL` (GPL-3.0).

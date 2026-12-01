@@ -148,7 +148,7 @@ func TestJSONShape(t *testing.T) {
 // the process's main thread, which must never happen inside a test binary; the
 // "ui" exit-code case exists to check argument handling, not rendering.
 func TestMain(m *testing.M) {
-	uicmd.Launch = func(entry, snapshot string, stdout, stderr io.Writer) int {
+	uicmd.Launch = func(entry, snapshot, renderer string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	os.Exit(m.Run())

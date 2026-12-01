@@ -13,7 +13,7 @@ pkgrel=1
 pkgdesc="Minimal IMAP/SMTP mail client with a Qt Quick interface"
 arch=('x86_64' 'aarch64')
 url="https://example.invalid/dux-mail"
-license=('MIT')
+license=('LGPL-3.0-only')
 depends=('dux-qt-base' 'qt6-declarative' 'glibc')
 makedepends=('go' 'gcc' 'pkgconf')
 # Link the dux-qt-base runtime in-process (dqb_main). Set _with_duxqt=0 to
@@ -78,6 +78,10 @@ package() {
   install -Dm644 "$srcdir/$pkgname-$pkgver/packaging/matugen/theme.json" \
     "$pkgdir/usr/share/dux-mail/matugen/theme.json"
 
+  # LGPL-3.0 is an additional permission layered on GPL-3.0, so both texts ship,
+  # exactly as the linked dux-qt-base package does.
   install -Dm644 "$srcdir/$pkgname-$pkgver/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/$pkgname-$pkgver/LICENSE-GPL" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-GPL"
 }

@@ -354,6 +354,24 @@ the packaged build needs none of the executables above because it links the
 library, while a default `go build` uses the host if present and otherwise
 `qml6`.
 
+**Why `--renderer` exists.** The launch chain is convenient but opaque: when a
+window looks wrong it is hard to tell whether the QML, the theme, or the runtime
+drew it. `--renderer` makes the choice explicit and visible:
+
+| Mode | Behaviour |
+|---|---|
+| `auto` (default) | duxqt → external host → qml6, first available wins |
+| `duxqt` | in-process runtime only; a build without `-tags duxqt` fails with that instruction |
+| `qml6` | the plain qml runtime, even when dux-qt-base is available |
+| `host` | an external dux-qt-base/qs host only, naming what was searched |
+
+Forced modes never fall back: an unavailable renderer is an error, not a
+substitution. That is what makes A/B debugging meaningful (same QML, same
+snapshot, two renderers ⇒ the difference is the renderer) and lets a machine
+without dux-qt-base run the UI headless with `--renderer=qml6`. A future backend
+is one more mode, not a new command line. The banner
+`ui: renderer=<kind> (auto|forced) · <detail>` always states which path ran.
+
 **Main-thread requirement.** `dqb_main` must run on the process's main thread,
 while a Go goroutine may migrate between OS threads. `main.main` calls
 `runtime.LockOSThread()` before anything else, and `runDuxQt` locks again around
@@ -405,6 +423,22 @@ Runtime dependencies: `dux-qt-base` (library, for the `duxqt` build) or
 `qt6-declarative` (for the `qml6` fallback), plus `glibc`. `pkgconf` is a build
 dependency of the tagged build. `matugen` is optional and only generates the
 theme file.
+
+## License
+
+dux-mail is **LGPL-3.0-only**, the same license as `dux-qt-base`, because the
+packaged build links `libdux-qt-base` into the process (`-tags duxqt`). LGPL-3.0
+is written as additional permissions on top of GPL-3.0, so the package ships both
+texts verbatim from upstream:
+
+```
+/usr/share/licenses/dux-mail/LICENSE      # LGPL-3.0 (165 lines)
+/usr/share/licenses/dux-mail/LICENSE-GPL  # GPL-3.0  (621 lines)
+```
+
+Both files are byte-identical to the ones in `/usr/share/licenses/dux-qt-base/`
+(checked with sha256sum), which is the expected arrangement for an LGPL project
+that reuses upstream licensing.
 
 ## The QML interface
 
