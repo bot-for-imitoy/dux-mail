@@ -424,6 +424,51 @@ Runtime dependencies: `dux-qt-base` (library, for the `duxqt` build) or
 dependency of the tagged build. `matugen` is optional and only generates the
 theme file.
 
+## Visual system (Material You)
+
+The visual layer was reworked to M3 structure, not just M3 colours.
+
+**Token layer.** `DuxTheme` carries the semantic palette, a shape scale, a type
+scale, a 4dp spacing grid and elevation. Contrast roles (`onPrimary`,
+`onSurface`, …) live in `DuxTheme.m3` because QML parses `onX` as the signal
+handler for a property named `x`; declaring `property color onSurface` next to
+`surface` fails to compile ("cannot assign a value to a signal"). The `m3`
+namespace keeps the exact M3 names. Legacy names stay as read-only aliases
+(`background`→`surface`, `border`→`outlineVariant`, `text`→`m3.onSurface`, …),
+and `applyPalette` accepts both naming schemes so old matugen output still works.
+
+**Layering replaces borders.** Hierarchy is expressed with the five
+`surfaceContainer*` levels: window/surface at the bottom, sidebar and toolbar one
+or two steps up, unread rows higher, selected rows `secondaryContainer`.
+Pages and components contain no `border.*` property at all; the single hairline
+left is the text field's state indicator, which is a state affordance and is
+inset to follow the 12dp radius.
+
+**Shape and type.** Corners are 4/8/12/16/28; rows and inputs 12, cards and
+dialogs 16–28, buttons fully rounded (`pillRadius(height)`). Type uses
+`titleLarge 22/500`, `titleMedium 16/500`, `bodyLarge 16/400`,
+`bodyMedium 14/400`, `labelLarge 14/500`, `labelSmall 11/500`; list rows are
+56dp with 16dp padding, and every spacing value is on the 4dp grid.
+
+**Elevation.** `elevation` (0–3) maps to a container level and an optional
+shadow opacity; 0 is the default, so the look is tint-driven like DMS. Shadows
+are never used to fake depth.
+
+**Palette pipeline.** `dmail ui` reads the theme file (matugen or hand-written),
+validates hex values, ships it in the snapshot, and `DuxTheme.applyPalette`
+assigns it. The matugen template now emits M3 roles (and keeps the legacy keys
+for older configs). The app still hardcodes no colours: the no-hardcoded-colour
+test walks every QML file except `DuxTheme.qml`.
+
+**Verified with numbers.** A controlled before/after (same theme file, same
+snapshot, offscreen 900x600): before 1,231 colours with the base surface at
+70.6% of pixels; after 1,129 colours with the base surface at 27.4% and three
+container levels carrying the rest (high 154,158 px, low 133,985 px, selected
+87,372 px). Toolbar corner sampling shows the page surface at the corner
+(`#121318`) and the container colour 12dp inside (`#1A1B20`), which is the
+rounded shape working. Under dux-qt-base the same frame differs from the
+offscreen grab by the usual glyph antialiasing only.
+
 ## License
 
 dux-mail is **LGPL-3.0-only**, the same license as `dux-qt-base`, because the

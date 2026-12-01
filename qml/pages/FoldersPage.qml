@@ -207,6 +207,7 @@ Item {
         color: Qt.rgba(0, 0, 0, 0.55)
 
         Rectangle {
+            objectName: "confirmDialog"
             anchors.centerIn: parent
             width: Math.min(parent.width - 80, 460)
             height: dialogColumn.implicitHeight + DuxTheme.spacing24 * 2

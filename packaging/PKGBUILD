@@ -8,7 +8,7 @@
 #   make dist && cp dist/dux-mail-*.tar.gz packaging/
 #   cd packaging && makepkg -si
 pkgname=dux-mail
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Minimal IMAP/SMTP mail client with a Qt Quick interface"
 arch=('x86_64' 'aarch64')

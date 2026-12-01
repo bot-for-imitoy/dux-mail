@@ -7,4 +7,4 @@ package version
 
 // Version is the release version. Keep it in step with packaging/PKGBUILD;
 // a test enforces that the two agree.
-var Version = "0.1.0"
+var Version = "0.2.0"

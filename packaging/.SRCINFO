@@ -1,6 +1,6 @@
 pkgbase = dux-mail
 	pkgdesc = Minimal IMAP/SMTP mail client with a Qt Quick interface
-	pkgver = 0.1.0
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://example.invalid/dux-mail
 	arch = x86_64
@@ -14,7 +14,7 @@ pkgbase = dux-mail
 	depends = glibc
 	options = !strip
 	options = !debug
-	source = dux-mail-0.1.0.tar.gz
+	source = dux-mail-0.2.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = dux-mail

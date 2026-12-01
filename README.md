@@ -364,6 +364,34 @@ internal/testmail     in-process fake IMAP server
 docs/                 ARCH.md (layering), IPC.md (protocol)
 ```
 
+## Visual specification (Material You)
+
+The UI follows M3 structurally, not just in colour:
+
+- **Roles, not one-off colours.** `DuxTheme` exposes the M3 semantic palette
+  (`primary`, `surfaceContainerLow…Highest`, `outline`, `error`, …). The
+  contrast roles live in the `m3` namespace — `DuxTheme.m3.onSurface` — because
+  QML reserves the `onX` spelling for signal handlers. Old flat names
+  (`background`, `accent`, `text`, `border`) remain as read-only aliases.
+- **Container levels instead of borders.** Five `surfaceContainer*` steps
+  express hierarchy: a toolbar is `surfaceContainerLow`, an unread row one step
+  higher, a selected row `secondaryContainer`. There is no 1px border anywhere;
+  the only hairline left is the text field's state indicator, inset to follow
+  its 12dp radius.
+- **Shape.** 4/8/12/16/28 (`cornerExtraSmall…ExtraLarge`); list rows and inputs
+  12, cards and panels 16–28, buttons fully rounded (`pillRadius`).
+- **Type scale.** `titleLarge 22/500`, `titleMedium 16/500`, `bodyLarge 16/400`,
+  `bodyMedium 14/400`, `labelLarge 14/500`, `labelSmall 11/500`.
+- **4dp grid.** Spacing is only 4/8/12/16/24/32; list rows are at least 56dp with
+  16dp horizontal padding.
+- **Elevation.** `elevation` 0–3 maps to container levels plus optional shadow
+  opacity; 0 (the default) means "no shadow, tint only", which is what makes it
+  read as DMS rather than a generic dark theme.
+
+The palette still comes from matugen (`packaging/matugen/theme.json`, which now
+emits M3 roles and keeps the legacy keys), and no page or component hardcodes a
+colour — that is enforced by a test.
+
 ## License
 
 dux-mail is licensed under **LGPL-3.0-only**, matching the upstream
