@@ -256,6 +256,114 @@ TestCase {
         page.destroy()
     }
 
+    // --- M3 token layer ---------------------------------------------------
+    // Contrast roles (M3 "on-*") live in DuxTheme.m3 because QML reserves the
+    // onX spelling for signal handlers.
+    function token(name) {
+        if (name.indexOf("on") === 0 && name !== "outline" && name !== "outlineVariant")
+            return DuxTheme.m3[name]
+        return DuxTheme[name]
+    }
+
+    function test_m3RolesAreCompleteAndLayered() {
+        var roles = ["primary", "onPrimary", "primaryContainer", "onPrimaryContainer",
+                     "secondary", "onSecondary", "secondaryContainer", "onSecondaryContainer",
+                     "tertiary", "onTertiary", "error", "onError", "errorContainer", "onErrorContainer",
+                     "surface", "onSurface", "surfaceVariant", "onSurfaceVariant",
+                     "surfaceContainerLowest", "surfaceContainerLow", "surfaceContainer",
+                     "surfaceContainerHigh", "surfaceContainerHighest",
+                     "outline", "outlineVariant"]
+        for (var i = 0; i < roles.length; ++i) {
+            var c = token(roles[i])
+            verify(c !== undefined, "missing role " + roles[i])
+            var text = String(c)
+            verify(text.length >= 7 && text.charAt(0) === "#",
+                   "role " + roles[i] + " is not a colour: " + text)
+        }
+        // The five container levels must actually differ: that layering is what
+        // replaces borders.
+        var containers = [DuxTheme.surfaceContainerLowest, DuxTheme.surfaceContainerLow,
+                          DuxTheme.surfaceContainer, DuxTheme.surfaceContainerHigh,
+                          DuxTheme.surfaceContainerHighest]
+        for (var a = 0; a < containers.length; ++a) {
+            for (var b = a + 1; b < containers.length; ++b) {
+                verify(String(containers[a]) !== String(containers[b]),
+                       "surfaceContainer levels " + a + " and " + b + " are identical")
+            }
+        }
+        compare(String(DuxTheme.surfaceContainer), String(DuxTheme.surfaceContainer),
+                "surfaceContainer is stable")
+    }
+
+    function test_legacyAliasesMapToM3() {
+        compare(String(DuxTheme.background), String(DuxTheme.surface))
+        compare(String(DuxTheme.surfaceAlt), String(DuxTheme.surfaceContainerHigh))
+        compare(String(DuxTheme.surfaceHover), String(DuxTheme.surfaceContainerHighest))
+        compare(String(DuxTheme.border), String(DuxTheme.outlineVariant))
+        compare(String(DuxTheme.text), String(DuxTheme.m3.onSurface))
+        compare(String(DuxTheme.textMuted), String(DuxTheme.m3.onSurfaceVariant))
+        compare(String(DuxTheme.textFaint), String(DuxTheme.outline))
+        compare(String(DuxTheme.accent), String(DuxTheme.primary))
+        compare(String(DuxTheme.accentText), String(DuxTheme.m3.onPrimary))
+        compare(String(DuxTheme.danger), String(DuxTheme.error))
+    }
+
+    function test_shapeTypeAndGridTokens() {
+        verify(DuxTheme.cornerExtraSmall === 4)
+        verify(DuxTheme.cornerSmall === 8)
+        verify(DuxTheme.cornerMedium === 12)
+        verify(DuxTheme.cornerLarge === 16)
+        verify(DuxTheme.cornerExtraLarge === 28)
+        verify(DuxTheme.pillRadius(40) === 20, "pill radius is half the height")
+
+        var spacings = [DuxTheme.spacing4, DuxTheme.spacing8, DuxTheme.spacing12,
+                        DuxTheme.spacing16, DuxTheme.spacing24, DuxTheme.spacing32]
+        for (var i = 0; i < spacings.length; ++i) {
+            verify(spacings[i] % 4 === 0, "spacing " + spacings[i] + " off the 4dp grid")
+            if (i > 0)
+                verify(spacings[i] > spacings[i - 1], "spacing scale must ascend")
+        }
+        compare(DuxTheme.spacingXs, 4)
+        compare(DuxTheme.spacingM, 12)
+
+        verify(DuxTheme.fontTitleLarge === 22 && DuxTheme.fontTitleMedium === 16)
+        verify(DuxTheme.fontBodyLarge === 16 && DuxTheme.fontBodyMedium === 14)
+        verify(DuxTheme.fontLabelLarge === 14 && DuxTheme.fontLabelSmall === 11)
+        verify(DuxTheme.weightMedium === Font.Medium, "M3 medium weight is 500")
+        verify(DuxTheme.rowHeight >= 56, "M3 list rows are at least 56dp")
+    }
+
+    function test_elevationUsesContainerTints() {
+        compare(String(DuxTheme.surfaceForElevation(0)), String(DuxTheme.surfaceContainer))
+        compare(String(DuxTheme.surfaceForElevation(1)), String(DuxTheme.surfaceContainerLow))
+        compare(String(DuxTheme.surfaceForElevation(2)), String(DuxTheme.surfaceContainerHigh))
+        compare(String(DuxTheme.surfaceForElevation(3)), String(DuxTheme.surfaceContainerHighest))
+        verify(DuxTheme.shadowOpacity(0) === 0, "level 0 means no shadow")
+        verify(DuxTheme.shadowOpacity(3) > DuxTheme.shadowOpacity(1))
+    }
+
+    function test_applyPaletteAcceptsM3AndLegacy() {
+        var saved = {}
+        var roles = ["primary", "onPrimary", "surface", "onSurface",
+                     "surfaceContainerHigh", "outlineVariant", "error"]
+        for (var i = 0; i < roles.length; ++i)
+            saved[roles[i]] = String(token(roles[i]))
+        DuxTheme.applyPalette({
+            "primary": "#123456",
+            "surface": "#101112",
+            "onSurface": "#eeeeff",
+            "accent": "#654321"          // legacy name, must map to primary
+        })
+        compare(String(DuxTheme.primary), "#654321", "legacy accent maps to primary")
+        compare(String(DuxTheme.surface), "#101112")
+        compare(String(DuxTheme.m3.onSurface), "#eeeeff")
+        // Restore so pixel tests below see the shipped palette.
+        var restore = {}
+        for (var j = 0; j < roles.length; ++j)
+            restore[roles[j]] = saved[roles[j]]
+        DuxTheme.applyPalette(restore)
+    }
+
     // --- theme hook -------------------------------------------------------
     function test_themeApplyPaletteAcceptsOnlyColours() {
         var originalBackground = DuxTheme.background

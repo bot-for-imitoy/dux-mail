@@ -1,12 +1,15 @@
-// DuxTheme — the single source of truth for colours, metrics and fonts.
+// DuxTheme — the single source of truth for colours, shapes, type and metrics.
 //
-// Every other QML file reads from this object; nothing hardcodes a colour.
+// The canonical layer is Material You: semantic roles (primary, surface
+// containers, outline, error) plus a shape scale, a type scale and elevation.
+// Pages and components read those roles; nothing hardcodes a colour.
+//
+// The pre-M3 names (background, surfaceAlt, accent, ...) are kept as readonly
+// aliases so old pages and old matugen files keep working while the UI moves to
+// the new roles.
+//
 // It is a QML singleton (declared in qmldir), so there is exactly one instance
 // and tests can inspect it directly.
-//
-// The Dux Shell can restyle dmail without touching any page: it sets these
-// properties before the window loads (or ships its own palette file that
-// assigns them). Properties are deliberately writable for that reason.
 pragma Singleton
 
 import QtQuick
@@ -14,61 +17,195 @@ import QtQuick
 QtObject {
     id: theme
 
-    // --- palette ---------------------------------------------------------
-    // Defaults follow dux-files' dark palette so dmail looks native out of the
-    // box, even when no shell palette is supplied.
-    property color background: "#16181d"
-    property color surface: "#1e2128"
-    property color surfaceAlt: "#262a33"
-    property color surfaceHover: "#2f3441"
-    property color border: "#333846"
-    property color text: "#e6e8ee"
-    property color textMuted: "#9aa1b1"
-    property color textFaint: "#6b7382"
-    property color accent: "#7aa2f7"
-    property color accentText: "#0d1017"
-    property color unread: "#7dcfff"
-    property color warning: "#e0af68"
-    property color danger: "#f7768e"
-    property color success: "#9ece6a"
+    // --- M3 colour roles -------------------------------------------------
+    // Defaults are a dark, neutral M3 palette; a shell palette (matugen) or the
+    // user's theme.json replaces them.
+    //
+    // QML parses `onX` as the signal handler for a property named `x`, so the
+    // M3 "on-*" contrast roles cannot be plain properties next to their base
+    // role. They live in the `m3` namespace: DuxTheme.m3.onSurface,
+    // DuxTheme.m3.onPrimary, ...
+    property color primary: "#a8c7fa"
+    property color primaryContainer: "#284777"
+    property color secondary: "#bec6dc"
+    property color secondaryContainer: "#3e4759"
+    property color tertiary: "#ddbce0"
+    property color error: "#ffb4ab"
+    property color errorContainer: "#93000a"
 
-    // --- metrics ---------------------------------------------------------
-    property int spacingXs: 2
-    property int spacingS: 4
-    property int spacingM: 8
-    property int spacingL: 12
-    property int spacingXl: 20
+    property color surface: "#111318"
+    property color surfaceVariant: "#44474f"
+    // The five container levels are M3's way of expressing hierarchy: cards and
+    // panels are told apart by tint, not by a 1px border.
+    property color surfaceContainerLowest: "#0c0e13"
+    property color surfaceContainerLow: "#191c20"
+    property color surfaceContainer: "#1d2024"
+    property color surfaceContainerHigh: "#282a2f"
+    property color surfaceContainerHighest: "#33353a"
 
-    property int radiusS: 3
-    property int radiusM: 6
+    property color outline: "#8e9099"
+    property color outlineVariant: "#44474f"
+    property color inverseSurface: "#e2e2e9"
 
-    property int fontS: 11
-    property int fontM: 13
-    property int fontL: 16
-    property int fontXl: 20
+    // The contrast ("on-") roles, kept in their own object because QML reserves
+    // the onX spelling. Read them as DuxTheme.m3.onSurface etc.
+    readonly property QtObject m3: QtObject {
+        property color onPrimary: "#0a305f"
+        property color onPrimaryContainer: "#d6e3ff"
+        property color onSecondary: "#283141"
+        property color onSecondaryContainer: "#dae2f9"
+        property color onTertiary: "#3f2844"
+        property color onError: "#690005"
+        property color onErrorContainer: "#ffdad6"
+        property color onSurface: "#e2e2e9"
+        property color onSurfaceVariant: "#c4c6d0"
+        property color inverseOnSurface: "#2f3033"
+    }
 
-    // Maple Mono NF CN is installed on the DMS reference machines; Qt falls
-    // back to the default family automatically when it is absent.
+    // --- legacy aliases (readonly) ---------------------------------------
+    // These map onto the M3 roles; they exist only so existing pages and old
+    // palette files do not break during the migration.
+    readonly property color background: surface
+    readonly property color surfaceAlt: surfaceContainerHigh
+    readonly property color surfaceHover: surfaceContainerHighest
+    readonly property color border: outlineVariant
+    readonly property color text: m3.onSurface
+    readonly property color textMuted: m3.onSurfaceVariant
+    readonly property color textFaint: outline
+    readonly property color accent: primary
+    readonly property color accentText: m3.onPrimary
+    readonly property color unread: primary
+    readonly property color warning: secondary
+    readonly property color danger: error
+    readonly property color success: tertiary
+
+    // --- shape scale ------------------------------------------------------
+    property int cornerExtraSmall: 4
+    property int cornerSmall: 8
+    property int cornerMedium: 12
+    property int cornerLarge: 16
+    property int cornerExtraLarge: 28
+    // Fully rounded: half the control's height. Components use this for buttons.
+    function pillRadius(height) {
+        return Math.round(height / 2)
+    }
+
+    // --- 4dp spacing grid -------------------------------------------------
+    property int spacing4: 4
+    property int spacing8: 8
+    property int spacing12: 12
+    property int spacing16: 16
+    property int spacing24: 24
+    property int spacing32: 32
+    // Legacy spacing names, snapped onto the same grid.
+    property int spacingXs: spacing4
+    property int spacingS: spacing8
+    property int spacingM: spacing12
+    property int spacingL: spacing16
+    property int spacingXl: spacing24
+
+    // --- legacy radius names ---------------------------------------------
+    property int radiusS: cornerSmall
+    property int radiusM: cornerMedium
+
+    // --- M3 type scale ----------------------------------------------------
+    property int fontTitleLarge: 22
+    property int fontTitleMedium: 16
+    property int fontBodyLarge: 16
+    property int fontBodyMedium: 14
+    property int fontLabelLarge: 14
+    property int fontLabelSmall: 11
+    property int weightRegular: Font.Normal
+    property int weightMedium: Font.Medium
+    // Legacy size names.
+    property int fontS: fontLabelSmall
+    property int fontM: fontBodyMedium
+    property int fontL: fontBodyLarge
+    property int fontXl: fontTitleLarge
+
     property string fontFamily: "Maple Mono NF CN"
 
-    property int sidebarWidth: 168
-    property int rowHeight: 34
-    property int headerHeight: 44
+    // --- layout metrics ---------------------------------------------------
+    property int sidebarWidth: 176
+    // M3 list rows are at least 56dp, with 16dp horizontal padding.
+    property int rowHeight: 56
+    property int headerHeight: 56
+    property int pagePadding: spacing16
 
-    // applyPalette copies a palette object (as produced by matugen) onto the
-    // theme. Only known colour properties with valid hex values are applied;
-    // anything else is ignored, so a bad theme cannot blank the UI.
+    // --- elevation --------------------------------------------------------
+    // M3 prefers container tint over shadow. elevation 0 means "no shadow";
+    // levels 1-3 pick a container level and an optional whisper of shadow.
+    property int elevation: 0
+
+    function surfaceForElevation(level) {
+        switch (level) {
+        case 1: return surfaceContainerLow
+        case 2: return surfaceContainerHigh
+        case 3: return surfaceContainerHighest
+        default: return surfaceContainer
+        }
+    }
+
+    function shadowOpacity(level) {
+        switch (level) {
+        case 0: return 0.0
+        case 1: return 0.06
+        case 2: return 0.10
+        default: return 0.14
+        }
+    }
+
+    // --- palette application ---------------------------------------------
+    // Accepts both the M3 role names and the older flat names. Only valid hex
+    // values are applied; unknown keys and junk are ignored so a bad theme file
+    // cannot blank the UI. Old names are mapped onto their M3 role.
     function applyPalette(palette) {
         if (!palette || typeof palette !== "object")
             return
-        var keys = ["background", "surface", "surfaceAlt", "surfaceHover", "border",
-                    "text", "textMuted", "textFaint",
-                    "accent", "accentText", "unread", "warning", "danger", "success"]
+        var roleKeys = ["primary", "primaryContainer", "secondary", "secondaryContainer",
+                        "tertiary", "error", "errorContainer",
+                        "surface", "surfaceVariant",
+                        "surfaceContainerLowest", "surfaceContainerLow", "surfaceContainer",
+                        "surfaceContainerHigh", "surfaceContainerHighest",
+                        "outline", "outlineVariant", "inverseSurface"]
+        var contrastKeys = ["onPrimary", "onPrimaryContainer", "onSecondary", "onSecondaryContainer",
+                            "onTertiary", "onError", "onErrorContainer",
+                            "onSurface", "onSurfaceVariant", "inverseOnSurface"]
+        var legacyMap = {
+            "background": "surface",
+            "surfaceAlt": "surfaceContainerHigh",
+            "surfaceHover": "surfaceContainerHighest",
+            "border": "outlineVariant",
+            "text": "m3.onSurface",
+            "textMuted": "m3.onSurfaceVariant",
+            "textFaint": "outline",
+            "accent": "primary",
+            "accentText": "m3.onPrimary",
+            "unread": "primary",
+            "warning": "secondary",
+            "danger": "error",
+            "success": "tertiary"
+        }
         var hex = /^#[0-9a-fA-F]{3,8}$/
-        for (var i = 0; i < keys.length; ++i) {
-            var value = palette[keys[i]]
+        for (var i = 0; i < roleKeys.length; ++i) {
+            var value = palette[roleKeys[i]]
             if (typeof value === "string" && hex.test(value))
-                theme[keys[i]] = value
+                theme[roleKeys[i]] = value
+        }
+        for (var c = 0; c < contrastKeys.length; ++c) {
+            var contrast = palette[contrastKeys[c]]
+            if (typeof contrast === "string" && hex.test(contrast))
+                theme.m3[contrastKeys[c]] = contrast
+        }
+        for (var legacy in legacyMap) {
+            var mapped = palette[legacy]
+            if (typeof mapped !== "string" || !hex.test(mapped))
+                continue
+            var target = legacyMap[legacy]
+            if (target.indexOf("m3.") === 0)
+                theme.m3[target.substring(3)] = mapped
+            else
+                theme[target] = mapped
         }
     }
 
