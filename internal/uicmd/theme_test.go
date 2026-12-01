@@ -42,6 +42,33 @@ func TestLoadPaletteAcceptsOnlyValidColours(t *testing.T) {
 	}
 }
 
+func TestLoadPaletteAcceptsM3Roles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	body := `{
+	  "primary": "#a8c7fa",
+	  "onSurface": "#e2e2e9",
+	  "surfaceContainerHighest": "#33353a",
+	  "onErrorContainer": "#ffdad6",
+	  "accent": "#7aa2f7",
+	  "notarole": "#ffffff"
+	}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	palette, err := LoadPalette(path)
+	if err != nil {
+		t.Fatalf("LoadPalette: %v", err)
+	}
+	for _, key := range []string{"primary", "onSurface", "surfaceContainerHighest", "onErrorContainer", "accent"} {
+		if palette[key] == "" {
+			t.Errorf("M3 role %q was dropped", key)
+		}
+	}
+	if _, ok := palette["notarole"]; ok {
+		t.Error("unknown key should be dropped")
+	}
+}
+
 func TestLoadPaletteMissingFileIsNotAnError(t *testing.T) {
 	palette, err := LoadPalette(filepath.Join(t.TempDir(), "absent.json"))
 	if err != nil {

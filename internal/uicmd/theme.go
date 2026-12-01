@@ -13,7 +13,17 @@ import (
 // list here means a matugen template cannot smuggle in arbitrary names, and a
 // typo in the theme file is visible instead of silently ignored.
 var paletteKeys = []string{
-	"background", "surface", "surfaceAlt", "surfaceHover", "border",
+	// M3 roles (the canonical layer; contrast roles live in DuxTheme.m3).
+	"primary", "onPrimary", "primaryContainer", "onPrimaryContainer",
+	"secondary", "onSecondary", "secondaryContainer", "onSecondaryContainer",
+	"tertiary", "onTertiary",
+	"error", "onError", "errorContainer", "onErrorContainer",
+	"surface", "onSurface", "surfaceVariant", "onSurfaceVariant",
+	"surfaceContainerLowest", "surfaceContainerLow", "surfaceContainer",
+	"surfaceContainerHigh", "surfaceContainerHighest",
+	"outline", "outlineVariant", "inverseSurface", "inverseOnSurface",
+	// Legacy flat names, still accepted so old theme files keep working.
+	"background", "surfaceAlt", "surfaceHover", "border",
 	"text", "textMuted", "textFaint",
 	"accent", "accentText", "unread", "warning", "danger", "success",
 }
