@@ -90,16 +90,17 @@ Item {
                                 Text {
                                     Layout.preferredWidth: 130
                                     text: modelData.k
-                                    color: DuxTheme.textFaint
+                                    color: DuxTheme.outline
                                     font.family: DuxTheme.fontFamily
-                                    font.pixelSize: DuxTheme.fontS
+                                    font.pixelSize: DuxTheme.fontLabelSmall
+                                    font.weight: DuxTheme.weightMedium
                                 }
                                 Text {
                                     Layout.fillWidth: true
                                     text: modelData.v
-                                    color: DuxTheme.text
+                                    color: DuxTheme.m3.onSurface
                                     font.family: DuxTheme.fontFamily
-                                    font.pixelSize: DuxTheme.fontS
+                                    font.pixelSize: DuxTheme.fontBodyMedium
                                     elide: Text.ElideRight
                                 }
                             }
@@ -130,7 +131,7 @@ Item {
                         text: "• Sign in to another account\n"
                               + "• Send mail and add attachments\n"
                               + "• Change the stored password from here"
-                        color: DuxTheme.textMuted
+                        color: DuxTheme.m3.onSurfaceVariant
                         font.family: DuxTheme.fontFamily
                         font.pixelSize: DuxTheme.fontS
                         lineHeight: 1.5

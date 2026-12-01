@@ -18,7 +18,7 @@ Window {
     visible: true
     title: "dux-mail" + (store.accountEmail.length > 0 ? " — " + store.accountEmail : "")
 
-    color: DuxTheme.background
+    color: DuxTheme.surface
 
     // The launcher passes the snapshot path via --data <path>; --demo uses the
     // built-in fixture. With neither, the pages render their offline state.
@@ -67,7 +67,7 @@ Window {
     // place even if the window colour is overridden by a host).
     Rectangle {
         anchors.fill: parent
-        color: DuxTheme.background
+        color: DuxTheme.surface
         z: -1
     }
 
@@ -79,14 +79,14 @@ Window {
         Rectangle {
             Layout.preferredWidth: DuxTheme.sidebarWidth
             Layout.fillHeight: true
-            color: DuxTheme.surface
+            color: DuxTheme.surfaceContainerLow
 
             Rectangle {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: 1
-                color: DuxTheme.border
+                color: DuxTheme.surfaceContainerHigh
             }
 
             Column {
@@ -98,7 +98,7 @@ Window {
                     width: parent.width
                     height: 44
                     text: "dux-mail"
-                    color: DuxTheme.text
+                    color: DuxTheme.m3.onSurface
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontL
                     font.weight: Font.DemiBold
@@ -117,9 +117,9 @@ Window {
                         required property var modelData
                         width: parent.width
                         height: DuxTheme.rowHeight
-                        radius: DuxTheme.radiusS
+                        radius: DuxTheme.cornerMedium
                         color: stack.currentIndex === modelData.page
-                               ? DuxTheme.surfaceAlt : "transparent"
+                               ? DuxTheme.secondaryContainer : "transparent"
 
                         Text {
                             anchors.left: parent.left
@@ -127,7 +127,7 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.label
                             color: stack.currentIndex === modelData.page
-                                   ? DuxTheme.text : DuxTheme.textMuted
+                                   ? DuxTheme.m3.onSecondaryContainer : DuxTheme.m3.onSurfaceVariant
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontM
                         }
@@ -147,7 +147,7 @@ Window {
                     width: parent.width
                     visible: store.state === "offline"
                     text: "● offline"
-                    color: DuxTheme.warning
+                    color: DuxTheme.secondary
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontS
                 }

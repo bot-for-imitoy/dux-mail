@@ -96,6 +96,7 @@ Item {
             id: listView
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.margins: DuxTheme.spacing8
             visible: page.st.folders.length > 0
             clip: true
             model: page.st.folders
@@ -106,7 +107,15 @@ Item {
 
                 width: listView.width
                 height: DuxTheme.rowHeight
-                color: (index % 2 === 0) ? DuxTheme.background : DuxTheme.surface
+                radius: DuxTheme.cornerMedium
+                color: rowHover.containsMouse ? DuxTheme.surfaceContainerHigh : "transparent"
+
+                MouseArea {
+                    id: rowHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    propagateComposedEvents: true
+                }
 
                 RowLayout {
                     anchors.fill: parent
@@ -117,7 +126,7 @@ Item {
                     Text {
                         Layout.preferredWidth: 220
                         text: modelData.name
-                        color: DuxTheme.text
+                        color: DuxTheme.m3.onSurface
                         font.family: DuxTheme.fontFamily
                         font.pixelSize: DuxTheme.fontM
                         elide: Text.ElideMiddle
@@ -126,18 +135,16 @@ Item {
                     // Role badge: only shown when a role was resolved.
                     Rectangle {
                         visible: modelData.role.length > 0
-                        Layout.preferredWidth: roleText.implicitWidth + DuxTheme.spacingL
-                        Layout.preferredHeight: 18
-                        radius: DuxTheme.radiusS
-                        color: DuxTheme.surfaceAlt
-                        border.color: DuxTheme.border
-                        border.width: 1
+                        Layout.preferredWidth: roleText.implicitWidth + DuxTheme.spacing12
+                        Layout.preferredHeight: 22
+                        radius: DuxTheme.pillRadius(Layout.preferredHeight)
+                        color: DuxTheme.surfaceContainerHighest
 
                         Text {
                             id: roleText
                             anchors.centerIn: parent
                             text: modelData.role
-                            color: DuxTheme.accent
+                            color: DuxTheme.primary
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontS
                         }
@@ -148,14 +155,14 @@ Item {
                     Text {
                         text: modelData.messages + " msg"
                               + (modelData.unseen > 0 ? " · " + modelData.unseen + " new" : "")
-                        color: DuxTheme.textMuted
+                        color: DuxTheme.m3.onSurfaceVariant
                         font.family: DuxTheme.fontFamily
                         font.pixelSize: DuxTheme.fontS
                     }
 
                     Text {
                         text: "uidvalidity " + modelData.uidValidity
-                        color: DuxTheme.textFaint
+                        color: DuxTheme.outline
                         font.family: DuxTheme.fontFamily
                         font.pixelSize: DuxTheme.fontS
                     }
@@ -163,18 +170,16 @@ Item {
                     // INBOX is refused by the daemon; do not offer the button.
                     Rectangle {
                         visible: modelData.name.toUpperCase() !== "INBOX"
-                        Layout.preferredWidth: deleteLabel.implicitWidth + DuxTheme.spacingL
-                        Layout.preferredHeight: 20
-                        radius: DuxTheme.radiusS
-                        color: deleteArea.containsMouse ? DuxTheme.surfaceHover : "transparent"
-                        border.color: DuxTheme.border
-                        border.width: 1
+                        Layout.preferredWidth: deleteLabel.implicitWidth + DuxTheme.spacing16
+                        Layout.preferredHeight: 28
+                        radius: DuxTheme.pillRadius(Layout.preferredHeight)
+                        color: deleteArea.containsMouse ? DuxTheme.surfaceContainerHighest : DuxTheme.surfaceContainerHigh
 
                         Text {
                             id: deleteLabel
                             anchors.centerIn: parent
                             text: "delete"
-                            color: DuxTheme.textMuted
+                            color: DuxTheme.m3.onSurfaceVariant
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontS
                         }
@@ -190,13 +195,6 @@ Item {
                     }
                 }
 
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: DuxTheme.border
-                }
             }
         }
     }
@@ -211,22 +209,20 @@ Item {
         Rectangle {
             anchors.centerIn: parent
             width: Math.min(parent.width - 80, 460)
-            height: dialogColumn.implicitHeight + DuxTheme.spacingXl * 2
-            radius: DuxTheme.radiusM
-            color: DuxTheme.surface
-            border.color: DuxTheme.border
-            border.width: 1
+            height: dialogColumn.implicitHeight + DuxTheme.spacing24 * 2
+            radius: DuxTheme.cornerExtraLarge
+            color: DuxTheme.surfaceContainerHigh
 
             Column {
                 id: dialogColumn
                 anchors.centerIn: parent
-                width: parent.width - DuxTheme.spacingXl * 2
+                width: parent.width - DuxTheme.spacing24 * 2
                 spacing: DuxTheme.spacingM
 
                 Text {
                     width: parent.width
                     text: "Delete \"" + page.pendingName + "\"?"
-                    color: DuxTheme.text
+                    color: DuxTheme.m3.onSurface
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontL
                     font.weight: Font.DemiBold
@@ -237,7 +233,7 @@ Item {
                     width: parent.width
                     visible: page.pendingHasMail
                     text: "This folder still holds mail. Deleting it destroys those messages and cannot be undone."
-                    color: DuxTheme.danger
+                    color: DuxTheme.error
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontM
                     wrapMode: Text.Wrap
@@ -246,23 +242,23 @@ Item {
                 Text {
                     width: parent.width
                     text: "Runs:"
-                    color: DuxTheme.textFaint
+                    color: DuxTheme.outline
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontS
                 }
 
                 Rectangle {
                     width: parent.width
-                    height: commandText.implicitHeight + DuxTheme.spacingL
-                    radius: DuxTheme.radiusS
-                    color: DuxTheme.background
+                    height: commandText.implicitHeight + DuxTheme.spacing16
+                    radius: DuxTheme.cornerMedium
+                    color: DuxTheme.surfaceContainerLowest
 
                     Text {
                         id: commandText
                         anchors.centerIn: parent
                         width: parent.width - DuxTheme.spacingL
                         text: page.pendingCommand
-                        color: DuxTheme.text
+                        color: DuxTheme.m3.onSurface
                         font.family: DuxTheme.fontFamily
                         font.pixelSize: DuxTheme.fontS
                         wrapMode: Text.Wrap
@@ -275,16 +271,16 @@ Item {
                     layoutDirection: Qt.RightToLeft
 
                     Rectangle {
-                        width: confirmLabel.implicitWidth + DuxTheme.spacingXl
-                        height: 28
-                        radius: DuxTheme.radiusS
-                        color: DuxTheme.danger
+                        width: confirmLabel.implicitWidth + DuxTheme.spacing24
+                        height: 40
+                        radius: DuxTheme.pillRadius(height)
+                        color: DuxTheme.error
 
                         Text {
                             id: confirmLabel
                             anchors.centerIn: parent
                             text: "Delete folder"
-                            color: DuxTheme.accentText
+                            color: DuxTheme.m3.onPrimary
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontM
                         }
@@ -297,16 +293,16 @@ Item {
                     }
 
                     Rectangle {
-                        width: cancelLabel.implicitWidth + DuxTheme.spacingXl
-                        height: 28
-                        radius: DuxTheme.radiusS
-                        color: cancelArea.containsMouse ? DuxTheme.surfaceHover : DuxTheme.surfaceAlt
+                        width: cancelLabel.implicitWidth + DuxTheme.spacing24
+                        height: 40
+                        radius: DuxTheme.pillRadius(height)
+                        color: cancelArea.containsMouse ? DuxTheme.surfaceContainerHighest : DuxTheme.surfaceContainerHigh
 
                         Text {
                             id: cancelLabel
                             anchors.centerIn: parent
                             text: "Cancel"
-                            color: DuxTheme.text
+                            color: DuxTheme.m3.onSurface
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontM
                         }

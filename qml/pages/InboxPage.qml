@@ -87,6 +87,7 @@ Item {
                 id: list
                 objectName: "mailList"
                 anchors.fill: parent
+                anchors.margins: DuxTheme.spacing8
                 visible: page.st.state === "ready"
                 clip: true
                 model: page.st.messages

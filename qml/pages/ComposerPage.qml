@@ -76,7 +76,7 @@ Item {
                     objectName: "allowlistNotice"
                     Layout.fillWidth: true
                     text: "Allowed recipients: " + page.allowlistText
-                    color: DuxTheme.textMuted
+                    color: DuxTheme.m3.onSurfaceVariant
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontS
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
@@ -87,7 +87,7 @@ Item {
                     Layout.fillWidth: true
                     text: "Sending requires explicit confirmation. "
                           + "Review the message, then tick the box below."
-                    color: DuxTheme.warning
+                    color: DuxTheme.secondary
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontS
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
@@ -127,10 +127,8 @@ Item {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: DuxTheme.surfaceAlt
-                    radius: DuxTheme.radiusS
-                    border.width: 1
-                    border.color: DuxTheme.border
+                    color: DuxTheme.surfaceContainerHighest
+                    radius: DuxTheme.cornerMedium
 
                     Flickable {
                         anchors.fill: parent
@@ -143,7 +141,7 @@ Item {
                             objectName: "bodyField"
                             width: parent.width
                             text: page.body
-                            color: DuxTheme.text
+                            color: DuxTheme.m3.onSurface
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontM
                             wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
@@ -151,7 +149,7 @@ Item {
                             Text {
                                 visible: bodyText.text.length === 0
                                 text: "Write your message…"
-                                color: DuxTheme.textFaint
+                                color: DuxTheme.outline
                                 font.family: DuxTheme.fontFamily
                                 font.pixelSize: DuxTheme.fontM
                             }
@@ -166,18 +164,16 @@ Item {
 
                     Rectangle {
                         objectName: "confirmCheckbox"
-                        width: 16
-                        height: 16
-                        radius: DuxTheme.radiusS
-                        color: page.confirmed ? DuxTheme.accent : "transparent"
-                        border.width: 1
-                        border.color: page.confirmed ? DuxTheme.accent : DuxTheme.border
+                        width: 20
+                        height: 20
+                        radius: DuxTheme.cornerExtraSmall
+                        color: page.confirmed ? DuxTheme.primary : DuxTheme.surfaceContainerHighest
 
                         Text {
                             anchors.centerIn: parent
                             visible: page.confirmed
                             text: "✓"
-                            color: DuxTheme.accentText
+                            color: DuxTheme.m3.onPrimary
                             font.pixelSize: DuxTheme.fontS
                         }
 
@@ -192,27 +188,25 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: "I have reviewed this message and want to send it"
-                        color: DuxTheme.textMuted
+                        color: DuxTheme.m3.onSurfaceVariant
                         font.family: DuxTheme.fontFamily
                         font.pixelSize: DuxTheme.fontS
                     }
 
                     Rectangle {
                         objectName: "sendButton"
-                        width: 96
-                        height: 28
-                        radius: DuxTheme.radiusS
-                        color: page.canSend ? DuxTheme.accent : DuxTheme.surfaceAlt
-                        border.width: 1
-                        border.color: page.canSend ? DuxTheme.accent : DuxTheme.border
+                        width: 104
+                        height: 40
+                        radius: DuxTheme.pillRadius(height)
+                        color: page.canSend ? DuxTheme.primary : DuxTheme.surfaceContainerHighest
 
                         Text {
                             anchors.centerIn: parent
                             text: "Send"
-                            color: page.canSend ? DuxTheme.accentText : DuxTheme.textFaint
+                            color: page.canSend ? DuxTheme.m3.onPrimary : DuxTheme.outline
                             font.family: DuxTheme.fontFamily
-                            font.pixelSize: DuxTheme.fontS
-                            font.weight: Font.DemiBold
+                            font.pixelSize: DuxTheme.fontLabelLarge
+                            font.weight: DuxTheme.weightMedium
                         }
 
                         MouseArea {
@@ -233,7 +227,7 @@ Item {
                     text: "Note: delivery is performed by the daemon when "
                           + "\"send\" is enabled in this build; the button only "
                           + "raises the request."
-                    color: DuxTheme.textFaint
+                    color: DuxTheme.outline
                     font.family: DuxTheme.fontFamily
                     font.pixelSize: DuxTheme.fontS
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere

@@ -74,7 +74,7 @@ Item {
                         Text {
                             width: parent.width
                             text: page.st.current ? page.st.current.from : ""
-                            color: DuxTheme.text
+                            color: DuxTheme.m3.onSurface
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontM
                             font.weight: Font.DemiBold
@@ -84,7 +84,7 @@ Item {
                             width: parent.width
                             visible: page.st.current && page.st.current.fromAddr.length > 0
                             text: page.st.current ? page.st.current.fromAddr : ""
-                            color: DuxTheme.textFaint
+                            color: DuxTheme.outline
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontS
                             elide: Text.ElideRight
@@ -93,7 +93,7 @@ Item {
                             text: page.st.current && page.st.current.date
                                   ? Qt.formatDateTime(page.st.current.date, "yyyy-MM-dd HH:mm")
                                   : ""
-                            color: DuxTheme.textFaint
+                            color: DuxTheme.outline
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontS
                         }
@@ -102,7 +102,7 @@ Item {
                     Rectangle {
                         width: parent.width
                         height: 1
-                        color: DuxTheme.border
+                        color: DuxTheme.surfaceContainerHigh
                     }
 
                     // Attachments.
@@ -113,7 +113,7 @@ Item {
                                  && page.st.current.hasAttachments
                         Text {
                             text: "Attachments"
-                            color: DuxTheme.textFaint
+                            color: DuxTheme.outline
                             font.family: DuxTheme.fontFamily
                             font.pixelSize: DuxTheme.fontS
                         }
@@ -123,17 +123,15 @@ Item {
                                 required property var modelData
                                 width: content.width
                                 height: 26
-                                radius: DuxTheme.radiusS
-                                color: DuxTheme.surfaceAlt
-                                border.width: 1
-                                border.color: DuxTheme.border
+                                radius: DuxTheme.cornerSmall
+                                color: DuxTheme.surfaceContainerHigh
                                 Text {
                                     anchors.left: parent.left
                                     anchors.leftMargin: DuxTheme.spacingM
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: "📎 " + (modelData.filename || "attachment")
                                           + (modelData.content_type ? "  (" + modelData.content_type + ")" : "")
-                                    color: DuxTheme.textMuted
+                                    color: DuxTheme.m3.onSurfaceVariant
                                     font.family: DuxTheme.fontFamily
                                     font.pixelSize: DuxTheme.fontS
                                 }
@@ -147,7 +145,7 @@ Item {
                         width: parent.width
                         text: page.st.current ? (page.st.current.preview || "(no preview)")
                                                  : ""
-                        color: DuxTheme.text
+                        color: DuxTheme.m3.onSurface
                         font.family: DuxTheme.fontFamily
                         font.pixelSize: DuxTheme.fontM
                         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
