@@ -1,5 +1,12 @@
 # dux-mail
 
+> **⚠️ 本项目已归档，后续开发见 [arqueon/dux-mail](https://github.com/arqueon/dux-mail)。**
+> **This repo is archived; development continues at [arqueon/dux-mail](https://github.com/arqueon/dux-mail).**
+>
+> 归档于 2026-12-04。归档前已推送全部历史，含 0.2.0（M3 视觉改造，5 个提交）；默认分支已由 `main`（仅一份 LICENSE 占位提交）调整为 `master`，完整历史在 `master`。v0.1.0 的 release 资产仍可下载。
+>
+> Archived on 2026-12-04. All history was pushed before archiving, including 0.2.0 (the M3 visual overhaul, 5 commits). The default branch was changed from `main` (a LICENSE placeholder only) to `master`, where the full history lives. The v0.1.0 release asset remains downloadable.
+
 A mail client for the Dux Shell (DMS) desktop, in the style of dux-files and
 dux-calendar. One binary, `dmail`, with a headless CLI, a daemon, and a QML
 interface.
